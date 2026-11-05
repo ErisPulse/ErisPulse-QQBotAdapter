@@ -6,6 +6,7 @@ import os
 import random
 import re
 import time as _time
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -108,7 +109,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.3.0"
+__version__ = "5.3.1"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -1461,7 +1462,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             elif seg_type == "embed":
                 embed_data = data
             else:
-                self.logger.debug(f"忽略不支持的消息段: {seg_type}")
+                self.logger.warning(f"忽略不支持的消息段: {seg_type}")
 
         # 被动回复兜底：使用最近一次收到的消息
         if not msg_id and not event_id and target_id:
@@ -1585,12 +1586,33 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
     def _read_media_bytes(self, ref: Any) -> Optional[bytes]:
         if isinstance(ref, (bytes, bytearray)):
             return bytes(ref)
-        if isinstance(ref, str) and os.path.isfile(ref):
+        if not isinstance(ref, str):
+            return None
+        if ref.startswith("file://"):
+            ref = ref[len("file://"):]
+        elif ref.startswith("file:"):
+            ref = ref[len("file:"):]
+        if os.path.isfile(ref):
             try:
                 with open(ref, "rb") as f:
                     return f.read()
             except Exception as e:
                 self.logger.error(f"读取本地文件失败: {e}")
+            return None
+        if ref.startswith("data:"):
+            header, _, payload = ref.partition(",")
+            try:
+                if "base64" in header:
+                    return base64.b64decode(payload)
+                return urllib.parse.unquote(payload).encode("utf-8")
+            except Exception as e:
+                self.logger.error(f"解码 data: URI 失败: {e}")
+                return None
+        if ref and re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", ref) and len(ref) % 4 == 0:
+            try:
+                return base64.b64decode(ref, validate=True)
+            except Exception:
+                return None
         return None
 
     def _register_outbound_message(self, result: dict, target_type: str, target_id: str):
@@ -1672,6 +1694,21 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             ext = os.path.splitext(path_part)[1].lower()
         return _EXTENSION_FILE_TYPES.get(ext, 4)
 
+    @staticmethod
+    def _url_basename(url: str) -> str:
+        """取 URL 路径的 basename（剥离 query 与 fragment）"""
+        path = url.split("?", 1)[0].split("#", 1)[0]
+        return os.path.basename(path)
+
+    async def _download_media_bytes(self, url: str) -> Optional[bytes]:
+        """下载 URL 指向的媒体内容，返回 bytes"""
+        try:
+            resp = await client.get(url)
+            return await resp.read()
+        except Exception as e:
+            self.logger.error(f"下载媒体文件失败: {url}: {e}")
+            return None
+
     async def _upload_media(
         self,
         file: Any,
@@ -1684,11 +1721,12 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
     ) -> Optional[str]:
         """上传富媒体，返回 file_info；支持 URL / 本地路径 / 二进制，大文件自动分片"""
         ft = file_type or self._infer_file_type(file_name or file)
-        data: Optional[bytes] = None
         payload: Dict[str, Any] = {"file_type": ft, "srv_send_msg": False}
+        is_url = isinstance(file, str) and file.startswith(("http://", "https://"))
 
-        if isinstance(file, str) and file.startswith(("http://", "https://")):
+        if is_url:
             payload["url"] = file
+            payload["file_name"] = file_name or self._url_basename(file) or DEFAULT_FILE_NAMES[ft]
         else:
             data = self._read_media_bytes(file)
             if data is None:
@@ -1702,8 +1740,6 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             payload["file_data"] = base64.b64encode(data).decode("utf-8")
             payload["file_name"] = fname
 
-        payload.setdefault("file_name", DEFAULT_FILE_NAMES[ft])
-
         if target_type == "user":
             endpoint = f"/v2/users/{target_id}/files"
         elif target_type == "group":
@@ -1713,6 +1749,25 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             return None
 
         result = await self._request("POST", endpoint, json_body=payload, account_id=account_id)
+
+        # retcode 34100：平台不接受 URL 直传，回退为下载后走 file_data 上传
+        if is_url and result.get("status") == "failed" and result.get("retcode") == 34100:
+            data = await self._download_media_bytes(file)
+            if data is None:
+                return None
+            fname = file_name or self._url_basename(file) or DEFAULT_FILE_NAMES[ft]
+            if len(data) > CHUNK_THRESHOLD:
+                return await self._upload_media_chunked(
+                    data, target_type, target_id, ft, account_id=account_id, file_name=fname
+                )
+            retry_payload: Dict[str, Any] = {
+                "file_type": ft,
+                "srv_send_msg": False,
+                "file_data": base64.b64encode(data).decode("utf-8"),
+                "file_name": fname,
+            }
+            result = await self._request("POST", endpoint, json_body=retry_payload, account_id=account_id)
+
         if result.get("status") != "ok":
             self.logger.error(f"上传媒体失败: {result.get('message')}")
             return None
