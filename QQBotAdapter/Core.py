@@ -109,7 +109,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.3.1"
+__version__ = "5.3.3"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -121,7 +121,8 @@ TOKEN_REFRESH_BUFFER = 45  # 提前45秒刷新 token
 TOKEN_RETRY_TIMES = 3
 
 CHUNK_THRESHOLD = 5 * 1024 * 1024  # 超过5MB走分片上传
-REGISTRY_MAX = 800
+REGISTRY_MAX = 512
+REQUEST_CTX_TTL = 3600  # 请求上下文留存秒数，过期视同未留存
 
 INTENT_BITS = {
     "GUILDS": 0,
@@ -347,7 +348,7 @@ class QQBotAdapter(sdk.BaseAdapter):
         "get_channel_list": ("GET", "/guilds/{guild_id}/channels"),
         "set_channel_name": ("PATCH", "/channels/{channel_id}"),
         "leave_channel": ("DELETE", "/channels/{channel_id}"),
-        "get_channel_member_permissions": ("GET", "/channels/{channel_id}/members/{user_id}/permissions"),
+        "qqbot.get_channel_member_permissions": ("GET", "/channels/{channel_id}/members/{user_id}/permissions"),
     }
 
     # ==================== Send DSL ====================
@@ -504,7 +505,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             """
             async def _do():
                 target_id = self._target_id
-                account_id = self._account_id
+                account_id = self.send_context.get("account_id")
                 self._reset_modifiers()
                 return await self._adapter.stream_message(
                     target_id,
@@ -1320,7 +1321,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             return self._normalize_api_result(raw, resp.status)
         except ClientTimeoutError:
             self.logger.error(f"QQBot API 请求超时: {method} {url}")
-            return self.make_error(retcode=32000, message="请求超时")
+            return self.make_error(retcode=33001, message="请求超时")
         except ClientConnectionError as e:
             self.logger.error(f"QQBot API 网络连接失败: {e}")
             return self.make_error(retcode=33000, message=f"网络连接失败: {e}")
@@ -1335,7 +1336,11 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         if raw is None:
             if status_code and 200 <= status_code < 300:
                 return self.make_response(data=None)
-            return self.make_error(retcode=status_code or 34000, message=f"HTTP {status_code or '响应解析失败'}")
+            return self.make_error(
+                retcode=34100,
+                message=f"HTTP {status_code or '响应解析失败'}",
+                raw={"status_code": status_code} if status_code else None,
+            )
 
         if not isinstance(raw, dict):
             return self.make_response(data=raw, raw=raw)
@@ -1352,7 +1357,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         if code in (304023, 304024):
             return self.make_response(data=raw.get("data", raw), raw=raw)
         return self.make_error(
-            retcode=code or status_code or 34000,
+            retcode=34100,
             message=raw.get("message", "Unknown QQBot API error"),
             raw=raw,
         )
@@ -1366,7 +1371,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         - kwargs 中的 account_id 用于多账户选择（Send/Request/Api DSL 自动注入）
         - kwargs 中的 _method 可覆盖 HTTP 方法
         """
-        account_id = params.pop("account_id", None)
+        account_id = params.pop("account_id", None) or params.pop("_account_id", None)
         method = str(params.pop("_method", "POST") or "POST").upper()
 
         if not isinstance(endpoint, str) or not endpoint:
@@ -1623,7 +1628,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
     async def _delete_message_by_id(self, message_id: str, account_id: Optional[str] = None) -> dict:
         target = self._message_targets.get(message_id)
         if not target:
-            return self.make_error(retcode=34001, message=f"未找到消息 {message_id} 的目标上下文，无法撤回")
+            return self.make_error(retcode=10003, message=f"未找到消息 {message_id} 的目标上下文，无法撤回")
         target_type, target_id = target
         if target_type == "channel":
             return await self._request(
@@ -1859,10 +1864,15 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         request_id = str(event.get("request_id", ""))
         if not request_id:
             return
+        now = _time.time()
+        for k, c in list(self._pending_requests.items()):
+            if now - c.get("ts", 0) > REQUEST_CTX_TTL:
+                self._pending_requests.pop(k, None)
         self._pending_requests[request_id] = {
             "group_openid": event.get("qqbot_group_openid") or event.get("group_id", ""),
             "member_openid": event.get("qqbot_member_openid") or event.get("user_id", ""),
             "account_name": account_name,
+            "ts": now,
         }
         self._trim_dict(self._pending_requests)
 
@@ -1881,6 +1891,10 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         ctx = self._pending_requests.get(request_id)
         if not ctx:
             return self.make_error(retcode=34001, message=f"请求 {request_id} 不存在或已过期")
+        if _time.time() - ctx.get("ts", 0) > REQUEST_CTX_TTL:
+            self._pending_requests.pop(request_id, None)
+            self.logger.warning(f"请求 {request_id} 上下文已过期，视同未留存")
+            return self.make_error(retcode=34001, message=f"请求 {request_id} 不存在或已过期")
         group_openid = ctx.get("group_openid", "")
         member_openid = ctx.get("member_openid", "")
         if not group_openid or not member_openid:
@@ -1891,12 +1905,15 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             body["reject_reason"] = reason
         if kwargs.get("add_to_member_blacklist"):
             body["add_to_member_blacklist"] = True
-        return await self._request(
+        result = await self._request(
             "POST",
             f"/v2/groups/{group_openid}/approval_join_request/{member_openid}",
             json_body=body,
             account_id=account_id or ctx.get("account_name"),
         )
+        if result.get("status") == "ok":
+            self._pending_requests.pop(request_id, None)
+        return result
 
     # ==================== 事件分发 ====================
 
