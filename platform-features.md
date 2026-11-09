@@ -1,29 +1,31 @@
 # QQBot平台特性文档
 
-QQBotAdapter 是基于QQ官方机器人（QQ OpenAPI）协议构建的适配器，整合群聊、私聊、频道等全场景功能，提供统一的事件处理、消息发送与平台管理接口。
+QQBotAdapter 是基于QQ官方机器人（QQ OpenAPI）协议构建的适配器，整合群聊、私聊、频道等全场景功能，提供 OneBot12 标准事件、标准Api动作与请求操作接口。
 
 ---
 
 ## 文档信息
 
-- 对应模块版本: 5.0.0
+- 对应模块版本: 5.3.3
 - 维护者: ErisPulse
+- 最后更新: 2026-11-10
 
 ## 基本信息
 
 - 平台简介：QQ官方机器人开发接口，支持群聊、私聊、频道等多种场景
 - 适配器名称：QQBotAdapter
-- 连接方式：**WebSocket 长连接**（默认）或 **Webhook HTTP 回调**（按账户配置）
+- 连接方式：**WebSocket 长连接**（默认）或 **Webhook HTTP 回调**（按账户配置，Ed25519 验签）
 - 认证方式：appId + clientSecret 获取 access_token（7200s，提前45s自动刷新）
-- API根地址：`https://api.bot.qq.com`（**v5 起官方已统一域名，sandbox 已废弃**）
+- API根地址：`https://api.bot.qq.com`（v5 起官方统一域名，sandbox 已废弃）
 - OneBot12兼容：消息收发、事件、**标准Api动作**、**请求操作**全覆盖
+- 多账户：支持，`accounts` 下任意账户并行（可混合 websocket/webhook 模式）
 
 ## 配置说明
 
 ```toml
 # config.toml
 [QQBot_Adapter]
-intents = "[0, 9, 12, 25, 26, 27]"   # 全局：订阅的事件 intents（JSON数组）
+intents = "[0, 9, 12, 25, 26, 27]"   # 全局：订阅的事件 intents（JSON数组，支持事件名）
 
 [QQBot_Adapter.accounts.default]
 appid = "YOUR_APPID"                 # QQ机器人应用ID（必填）
@@ -40,6 +42,7 @@ enabled = true
 **v5 破坏性变更：**
 - `sandbox` 字段已废弃：官方统一使用 `api.bot.qq.com`，旧配置中的 sandbox 会自动迁移并忽略（打印警告）
 - 旧版扁平配置（`[QQBot_Adapter]` 下直接写 appid/secret）会自动迁移到 `accounts.default`
+- 框架为**软依赖**：安装适配器不会拉动框架版本；运行时检测 `ErisPulse>=2.7.1` 并提示
 
 **intents 说明（支持位序号或事件名）：**
 
@@ -63,6 +66,54 @@ enabled = true
 intents = "[0, 9, 12, 25, 26, 27]"
 intents = '["GUILDS", "GUILD_MESSAGES", "DIRECT_MESSAGE", "GROUP_AND_C2C_EVENT", "INTERACTION", "MESSAGE_AUDIT"]'
 ```
+
+## 标准化对齐
+
+本节说明适配器与 ErisPulse 标准化规范对齐的行为。规范详情参见 SDK 文档《请求操作规范》（`docs/zh-CN/standards/request-action-spec.md`）与《API 响应规范》（`docs/zh-CN/standards/api-response.md`）。
+
+### 错误码规范化（5.3.x）
+
+- **平台错误统一 34100**：QQ官方 API 返回错误时返回 `retcode=34100`，原始响应（含官方 `code`/`message`）保留在 `qqbot_raw` 字段（媒体上传失败同样使用 34100）
+- **超时 33001**：API 调用超时返回 `retcode=33001`（原 32000 不再使用）
+- **撤回上下文缺失 10003**：`delete_message` 未找到消息归属上下文时返回 `retcode=10003`（参数错误）
+- **请求族保留 34001/34003**：请求不存在或已过期返回 `34001`；请求上下文缺少路由参数返回 `34003`
+
+| retcode | 说明 |
+|---------|------|
+| 0 | 成功 |
+| 10001 | 参数缺失/端点为空 |
+| 10002 | 不支持的动作 |
+| 10003 | 无法确定发送目标/账户、撤回上下文缺失等参数错误 |
+| 33000 | 网络/API调用异常 |
+| 33001 | 请求超时 |
+| 34001 | 请求不存在或已过期（Request DSL） |
+| 34003 | 请求上下文缺少路由参数（Request DSL） |
+| 34100 | 平台业务错误（原始响应与官方 code 保留在 `qqbot_raw`） |
+
+### 通知事件命名（5.3.x）
+
+好友增删通知事件统一为标准命名：
+
+| 官方事件 | 转换后 detail_type | 说明 |
+|----------|-------------------|------|
+| FRIEND_ADD | `friend_increase` | 好友添加（原 `friend_add` 已废弃） |
+| FRIEND_DEL | `friend_decrease` | 好友删除（原 `friend_del` 已废弃） |
+
+### 请求上下文留存（5.3.2 起）
+
+入群申请事件入口将 `request_id` 映射到申请上下文（群/申请人 openid）并缓存（TTL 3600 秒、上限 512 条，请求处理成功后清理），执行审批时路由到 `POST /v2/groups/{group_openid}/approval_join_request/{member_openid}`。
+
+### 扩展动作路由（5.3.x）
+
+频道成员权限查询通过带平台前缀的扩展动作提供：
+
+```python
+result = await qqbot.Api.call("qqbot.get_channel_member_permissions", channel_id="...", member_id="...")
+```
+
+### Stream 发送读 send_context
+
+流式消息（`.Stream()`）读取 `send_context`：事件链内自动使用当前事件来源账户，显式 `Using()` 指定的账户优先。
 
 ## 消息发送
 
@@ -128,6 +179,9 @@ await qqbot.Send.To("channel", cid).Embed({"title": "标题", "content": "内容
 # 键盘（自动置为 markdown 类型并附带 bot_appid）
 keyboard = {"content": {"rows": [[{"label": "确认", "type": 2, "data": "ok"}]]}}
 await qqbot.Send.To("group", gid).Keyboard(keyboard).Text("请选择")
+
+# 合并转发（官方 md 无折叠语法，渲染为引用列表；需原生 Markdown 权限，失败自动回退纯文本）
+await qqbot.Send.To("group", gid).MergeForward(nodes)
 ```
 
 ### 流式消息（v5 新增，单聊）
@@ -150,7 +204,7 @@ r = await qqbot.stream_message(openid, "最后一段", stream_msg_id=stream_id, 
 await qqbot.Api.delete_message(message_id)
 ```
 
-适配器自动登记收发消息的归属目标，无需手工传入 group_id/channel_id。
+适配器自动登记收发消息的归属目标，无需手工传入 group_id/channel_id；上下文缺失时返回 `retcode=10003`。
 
 ## OneBot12 标准Api动作（v5 新增）
 
@@ -180,7 +234,7 @@ result = await qqbot.Api.get_version()  # {"impl": "ErisPulse-QQBotAdapter", "on
 result = await qqbot.Api.Using("account2").get_self_info()
 ```
 
-不支持的动作返回 `retcode=10002`（如 `get_friend_list`，QQ官方无对应接口）。
+支持的标准动作：`get_self_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions`。不支持的动作返回 `retcode=10002`（如 `get_friend_list`，QQ官方无对应接口）。
 
 ## 请求操作（Request DSL，v5 新增）
 
@@ -231,7 +285,7 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 `add_guild_member_role` / `remove_guild_member_role`、`kick_guild_member`
 
 ### 权限 / 公告 / 表态
-`get_channel_role_permissions`、`update_channel_role_permissions`、`get_channel_member_permissions`、`update_channel_member_permissions`、`create_announce`、
+`get_channel_role_permissions`、`update_channel_role_permissions`、`get_channel_member_permissions`（扩展动作 `qqbot.get_channel_member_permissions`）、`update_channel_member_permissions`、`create_announce`、
 `add_reaction`、`delete_reaction`、`get_reaction_users`
 
 ### 日程 / 帖子 / 音频
@@ -334,33 +388,20 @@ webhook_path = "/webhook"    # 多 webhook 账户自动追加账户名避免冲�
 7. 发送可能触发审核，结果通过 `qqbot_audit_pass` / `qqbot_audit_reject` 事件通知
 8. 程序退出调用 `shutdown()` 释放资源
 
-## 错误码说明
-
-| retcode | 说明 |
-|---------|------|
-| 0 | 成功 |
-| 10001 | 参数缺失/端点为空 |
-| 10002 | 不支持的动作 |
-| 10003 | 无法确定发送目标/账户 |
-| 32000 | 请求超时 |
-| 33000 | 网络/API调用异常 |
-| 34001 | 请求不存在或已过期（Request DSL） |
-| 34000+ | 平台业务错误（透传官方 code） |
-| 34100 | 媒体上传失败 |
-
 ## 使用示例
 
-### 处理群消息
+### 处理群消息（@检测）
 
 ```python
 from ErisPulse.Core.Event import message
 
-@message.on_message()
-async def handle_group_msg(event):
-    if event.get("platform") != "qqbot" or event.get("detail_type") != "group":
+@message.on_at_message()
+async def handle_at(event):
+    if event.get("platform") != "qqbot":
         return
-    if event.get_text() == "hello":
-        await qqbot.Send.To("group", event.get("group_id")).Text("Hello!")
+    text = event.get_text()
+    if text == "签到":
+        await event.reply("已签到")
 ```
 
 ### 处理按钮交互

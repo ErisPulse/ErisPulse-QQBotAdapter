@@ -42,8 +42,8 @@ class QQBotConverter(BaseConverter):
             # ==================== 请求事件 ====================
             "GROUP_JOIN_REQUEST": ("request", "group"),
             # ==================== 好友/私聊通知 ====================
-            "FRIEND_ADD": ("notice", "friend_add"),
-            "FRIEND_DEL": ("notice", "friend_del"),
+            "FRIEND_ADD": ("notice", "friend_increase"),
+            "FRIEND_DEL": ("notice", "friend_decrease"),
             "C2C_MSG_REJECT": ("notice", "private_block"),
             "C2C_MSG_RECEIVE": ("notice", "private_allow"),
             # ==================== 群通知 ====================
