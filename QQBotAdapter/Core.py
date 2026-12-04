@@ -1155,6 +1155,27 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         else:
             await self._run_ws_account(name, rt)
 
+    def _register_bot_id(self, rt: _AccountRuntime):
+        """
+        运行期注册 bot_id：框架注册表 + 配置持久化
+
+        ErisPulse >= 2.12.0 提供 ``update_bot_id``，用于让 ``Using(<bot_id>)``
+        解析到正确账户并持久化到账户配置；更早版本没有该方法，退化为同步
+        当前账户快照 ``rt.config.bot_id``（原行为）。
+        """
+        if not rt.bot_id:
+            return
+        update_bot_id = getattr(self, "update_bot_id", None)
+        if callable(update_bot_id):
+            try:
+                update_bot_id(rt.name, rt.bot_id)
+            except Exception as e:
+                self.logger.debug(f"账户 {rt.name} 注册 bot_id 到框架失败: {e}")
+        try:
+            rt.config.bot_id = rt.bot_id
+        except Exception:
+            pass
+
     async def _fetch_self_info(self, rt: _AccountRuntime):
         r = await self._request("GET", "/users/@me", account_id=rt.name)
         if r.get("status") == "ok" and isinstance(r.get("data"), dict):
@@ -1165,11 +1186,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
                 self.bot_id = rt.bot_id
             if not self._bot_name:
                 self._bot_name = rt.user_name
-            if hasattr(rt.config, "bot_id"):
-                try:
-                    rt.config.bot_id = rt.bot_id
-                except Exception:
-                    pass
+            self._register_bot_id(rt)
             self.logger.info(f"账户 {rt.name} 机器人信息: {rt.bot_id} ({rt.user_name})")
 
     async def _run_ws_account(self, name: str, rt: _AccountRuntime):
@@ -1204,6 +1221,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             return
         if not self.bot_id:
             self.bot_id = rt.bot_id
+        self._register_bot_id(rt)
         try:
             await self.emit_meta("connect", rt.bot_id, user_name=rt.user_name)
         except Exception as e:
