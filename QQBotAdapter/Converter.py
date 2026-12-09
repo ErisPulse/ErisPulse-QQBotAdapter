@@ -154,6 +154,8 @@ class QQBotConverter(BaseConverter):
             base_event["user_id"] = str(author.get("id", author.get("user_openid", "")))
             base_event["user_nickname"] = author.get("nick", author.get("username", ""))
             base_event["channel_id"] = raw_event.get("channel_id", "")
+            base_event["guild_id"] = raw_event.get("guild_id", "")
+            # group_id 为 guild_id 别名（既有下游契约）
             base_event["group_id"] = raw_event.get("guild_id", "")
             base_event["message_id"] = raw_event.get("id", "")
         elif raw_type == "DIRECT_MESSAGE_CREATE":
