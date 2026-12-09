@@ -507,6 +507,10 @@ class QQBotConverter(BaseConverter):
                 base_event["qqbot_forum_audit_result"] = raw_event.get("result", "")
                 base_event["qqbot_forum_audit_err_msg"] = raw_event.get("err_msg", "")
 
+        # 通知事件的 group_id 承载 guild 标识；补独立 guild_id，group_id 别名保留
+        if "group_id" in base_event and "guild_id" not in base_event:
+            base_event["guild_id"] = base_event["group_id"]
+
         return base_event
 
     # ==================== 辅助 ====================
