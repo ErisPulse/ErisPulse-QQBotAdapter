@@ -25,13 +25,21 @@ class QQBotWebSocket:
     MAX_RECONNECT = 50
     HELLO_TIMEOUT = 30
     RECV_TIMEOUT = 120
+    # 默认心跳间隔（毫秒）：HELLO 未携带 heartbeat_interval 时的兜底值
+    DEFAULT_HEARTBEAT_INTERVAL = 45000
+    # 重连退避基数（秒）：_wait_reconnect
+    RECONNECT_BASE_DELAY = 5
+    # 重连退避上限（秒）：_wait_reconnect 的封顶值
+    RECONNECT_MAX_DELAY = 300
+    # 重连退避指数封顶：_wait_reconnect 中 2 的指数上限
+    RECONNECT_EXPONENT_CAP = 6
 
     def __init__(self, adapter, account_name: str, account_runtime):
         self.adapter = adapter
         self.name = account_name
         self.rt = account_runtime
         self.ws = None
-        self.heartbeat_interval = 45000
+        self.heartbeat_interval = self.DEFAULT_HEARTBEAT_INTERVAL
         self.heartbeat_task: Optional[asyncio.Task] = None
         self.meta_heartbeat_task: Optional[asyncio.Task] = None
         self.seq: Optional[int] = None
@@ -41,6 +49,8 @@ class QQBotWebSocket:
         self._reconnect_count = 0
         self._intents_degraded = False
         self._last_sent_op: Optional[int] = None
+        # 心跳发出后置位，收到 op11 ACK 时清除；一个间隔后仍置位判定半开
+        self._heartbeat_ack_pending = False
 
     @property
     def connected(self) -> bool:
@@ -103,7 +113,7 @@ class QQBotWebSocket:
             return False
 
         inner = data.get("d", {}) or {}
-        self.heartbeat_interval = inner.get("heartbeat_interval", 45000)
+        self.heartbeat_interval = inner.get("heartbeat_interval", self.DEFAULT_HEARTBEAT_INTERVAL)
 
         if self.session_id and self.seq is not None:
             await self._resume()
@@ -148,14 +158,27 @@ class QQBotWebSocket:
         self.adapter.logger.info(f"账户 {self.name} 已发送 Resume (seq={self.seq})")
 
     async def _heartbeat_loop(self):
+        """周期发送 op1 心跳并校验 op11 ACK
+
+        发出心跳后一个间隔内未收到 ACK 判定半开连接：关闭 websocket，
+        由 run 主循环按退避重连。
+        """
         try:
             while self._connected and self.ws and not self.ws.closed:
                 try:
+                    self._heartbeat_ack_pending = True
                     await self.ws.send_json({"op": self.OP_HEARTBEAT, "d": self.seq})
                 except Exception as e:
                     self.adapter.logger.error(f"账户 {self.name} 发送心跳失败: {e}")
                     break
                 await asyncio.sleep(self.heartbeat_interval / 1000)
+                if self._heartbeat_ack_pending:
+                    self.adapter.logger.warning(
+                        f"账户 {self.name} 心跳未在 {self.heartbeat_interval / 1000:.0f}s 内收到 ACK(op11)，"
+                        "判定连接半开，触发重连"
+                    )
+                    await self._close_ws()
+                    break
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -223,7 +246,7 @@ class QQBotWebSocket:
                 await self.adapter._dispatch_event(d, t or "", self.name)
 
         elif op == self.OP_HEARTBEAT_ACK:
-            pass
+            self._heartbeat_ack_pending = False
 
         elif op == self.OP_RECONNECT:
             self.adapter.logger.warning(f"账户 {self.name} 收到 Reconnect 指令，保留会话重连")
@@ -257,16 +280,23 @@ class QQBotWebSocket:
             await self._close_ws()
 
         elif op == self.OP_HELLO:
-            self.heartbeat_interval = (d or {}).get("heartbeat_interval", 45000)
+            self.heartbeat_interval = (d or {}).get("heartbeat_interval", self.DEFAULT_HEARTBEAT_INTERVAL)
 
     # ==================== 断线与清理 ====================
 
     async def _wait_reconnect(self) -> bool:
+        """重连前等待（指数退避，封顶 RECONNECT_MAX_DELAY）
+
+        :return: [bool] 是否继续重连；达到 MAX_RECONNECT 或正在关闭时返回 False。
+        """
         self._reconnect_count += 1
         if self._reconnect_count > self.MAX_RECONNECT:
             self.adapter.logger.error(f"账户 {self.name} 已达到最大重连次数({self.MAX_RECONNECT})，停止重连")
             return False
-        wait_time = min(5 * (2 ** min(self._reconnect_count, 6)), 300)
+        wait_time = min(
+            self.RECONNECT_BASE_DELAY * (2 ** min(self._reconnect_count, self.RECONNECT_EXPONENT_CAP)),
+            self.RECONNECT_MAX_DELAY,
+        )
         self.adapter.logger.warning(
             f"账户 {self.name} {wait_time}秒后尝试第 {self._reconnect_count} 次重连"
         )
