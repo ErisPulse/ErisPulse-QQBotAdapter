@@ -180,7 +180,8 @@ class QQBotWebSocket:
                     await self._close_ws()
                     break
         except asyncio.CancelledError:
-            pass
+            # 任务取消是停止/重连的正常路径，debug 留痕
+            self.adapter.logger.debug(f"账户 {self.name} 心跳任务已取消")
         except Exception as e:
             self.adapter.logger.error(f"账户 {self.name} 心跳循环异常: {e}")
 
@@ -191,7 +192,8 @@ class QQBotWebSocket:
                 if self.rt.bot_id:
                     await self.adapter.emit_meta("heartbeat", self.rt.bot_id)
         except asyncio.CancelledError:
-            pass
+            # 任务取消是停止/重连的正常路径，debug 留痕
+            self.adapter.logger.debug(f"账户 {self.name} meta 心跳任务已取消")
 
     async def _listen(self):
         try:
@@ -205,13 +207,18 @@ class QQBotWebSocket:
                     try:
                         data = json.loads(msg.data)
                     except (ValueError, TypeError):
+                        # 坏帧跳过不中断监听；不打印原始内容（可能含凭据字段）
+                        self.adapter.logger.warning(
+                            f"账户 {self.name} 收到非 JSON 网关帧({len(msg.data or '')} 字符)，已跳过"
+                        )
                         continue
                     await self._handle_message(data)
                 elif msg.type in (WSMessage.CLOSE, WSMessage.ERROR):
                     self.adapter.logger.warning(f"账户 {self.name} WebSocket 关闭: {msg.type}")
                     break
         except asyncio.CancelledError:
-            pass
+            # 任务取消是停止/重连的正常路径，debug 留痕
+            self.adapter.logger.debug(f"账户 {self.name} 监听任务已取消")
         except Exception as e:
             self.adapter.logger.error(f"账户 {self.name} 监听异常: {e}")
         finally:
@@ -309,7 +316,8 @@ class QQBotWebSocket:
             try:
                 await self.heartbeat_task
             except asyncio.CancelledError:
-                pass
+                # 等待被取消任务结束属清理路径，debug 留痕
+                self.adapter.logger.debug(f"账户 {self.name} 心跳任务取消回收完成")
             self.heartbeat_task = None
         await self._close_ws()
 
@@ -319,8 +327,9 @@ class QQBotWebSocket:
             try:
                 if not self.ws.closed:
                     await self.ws.close()
-            except Exception:
-                pass
+            except Exception as e:
+                # 关闭失败不阻塞清理，连接引用随后置空，debug 留痕
+                self.adapter.logger.debug(f"账户 {self.name} 关闭 WebSocket 失败(忽略): {e}")
             self.ws = None
 
     async def close(self):
@@ -334,7 +343,8 @@ class QQBotWebSocket:
                 try:
                     await task
                 except asyncio.CancelledError:
-                    pass
+                    # 等待被取消任务结束属清理路径，debug 留痕
+                    self.adapter.logger.debug(f"账户 {self.name} 后台任务取消回收完成")
         self.heartbeat_task = None
         self.meta_heartbeat_task = None
 

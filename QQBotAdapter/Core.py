@@ -110,7 +110,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.3.7"
+__version__ = "5.3.8"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -911,7 +911,9 @@ class QQBotAdapter(sdk.BaseAdapter):
             from importlib.metadata import version as _pkg_version
 
             raw = _pkg_version("ErisPulse")
-        except Exception:
+        except Exception as e:
+            # 框架版本不可读（源码运行/未安装元数据）时跳过检测
+            self._get_logger().debug(f"框架版本检测跳过(无法读取版本): {e}")
             return
         try:
             if self._parse_version(raw) < MIN_FRAMEWORK_VERSION:
@@ -921,8 +923,9 @@ class QQBotAdapter(sdk.BaseAdapter):
                     "（BaseConverter / Api/Request DSL / spawn_background 等特性），"
                     "部分功能可能不可用，建议升级框架"
                 )
-        except Exception:
-            pass
+        except Exception as e:
+            # 版本号解析失败不阻断加载
+            self._get_logger().debug(f"框架版本解析失败(跳过比较): {raw!r}: {e}")
 
         self._migrate_legacy_config()
 
@@ -1036,8 +1039,9 @@ class QQBotAdapter(sdk.BaseAdapter):
                 body = {}
                 try:
                     body = await request.json()
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 请求体非 JSON 时按空处理，后续鉴权返回 403 失败响应
+                    self.logger.debug(f"扫码轮询请求体解析失败(按空处理): {e}")
                 task_id = str(body.get("task_id") or "")
                 token = str(body.get("poll_token") or "")
                 entry = self._qr_sessions.get(task_id)
@@ -1133,8 +1137,9 @@ class QQBotAdapter(sdk.BaseAdapter):
         try:
             sdk.lifecycle.register("module.load", _on_module_load)
             sdk.lifecycle.register("core.init.complete", _on_init_complete)
-        except Exception:
-            pass
+        except Exception as e:
+            # 生命周期钩子注册失败时面板扫码扩展区不可用（软降级）
+            self.logger.warning(f"扫码接入生命周期钩子注册失败(面板扩展区不可用): {e}")
 
     @staticmethod
     def _qr_section_html() -> str:
@@ -1192,18 +1197,21 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
 
             _router.unregister_http_route("qqbot", "/qr/start")
             _router.unregister_http_route("qqbot", "/qr/poll")
-        except Exception:
-            pass
+        except Exception as e:
+            # 关闭期路由注销属 best-effort 清理，失败不阻塞后续清理
+            self.logger.debug(f"关闭时注销扫码路由失败(忽略): {e}")
         try:
             sdk.Dashboard.unregister_section("qqbot-qr")
-        except Exception:
-            pass
+        except Exception as e:
+            # 关闭期面板扩展区注销属 best-effort 清理
+            self.logger.debug(f"关闭时注销面板扫码扩展区失败(忽略): {e}")
         for rt in list(self._runtimes.values()):
             if rt.bot_id:
                 try:
                     await self.emit_meta("disconnect", rt.bot_id)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 关闭期 disconnect meta 事件发送失败不阻塞清理
+                    self.logger.debug(f"账户 {rt.name} 关闭时发送 disconnect meta 失败(忽略): {e}")
 
         for task in self._account_tasks.values():
             task.cancel()
@@ -1215,14 +1223,16 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             if rt.ws is not None:
                 try:
                     await rt.ws.close()
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 关闭期连接释放属 best-effort 清理，引用随后置空
+                    self.logger.debug(f"账户 {rt.name} 关闭 WebSocket 失败(忽略): {e}")
                 rt.ws = None
             if rt.webhook is not None:
                 try:
                     rt.webhook.stop()
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 关闭期 Webhook 停止属 best-effort 清理，引用随后置空
+                    self.logger.debug(f"账户 {rt.name} 停止 Webhook 失败(忽略): {e}")
                 rt.webhook = None
 
         self.logger.info("QQBot 适配器已关闭")
@@ -1258,8 +1268,9 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             if hasattr(rt.config, "bot_id"):
                 try:
                     rt.config.bot_id = rt.bot_id
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 配置对象只读时跳过 bot_id 写回（软降级，不影响运行态）
+                    self.logger.debug(f"账户 {rt.name} bot_id 写回配置失败(忽略): {e}")
             self.logger.info(f"账户 {rt.name} 机器人信息: {rt.bot_id} ({rt.user_name})")
 
     async def _run_ws_account(self, name: str, rt: _AccountRuntime):
@@ -2335,8 +2346,9 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             if event.get("detail_type") == "group" and not event.get("user_nickname"):
                 try:
                     await self._fill_group_nickname(event, payload, account_name)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 昵称补全失败不阻塞事件分发，事件按无昵称继续
+                    self.logger.debug(f"账户 {account_name} 群昵称补全失败(软降级): {e}")
             self._store_event_msg_id(event)
             if event.get("detail_type") == "group":
                 self._get_logger().debug(
@@ -2387,11 +2399,14 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         raw = DEFAULT_INTENTS
         try:
             raw = self.cfg.intents
-        except Exception:
-            pass
+        except Exception as e:
+            # 配置不可读时使用默认 intents
+            self.logger.debug(f"读取 intents 配置失败(使用默认值): {e}")
         try:
             items = json.loads(raw) if isinstance(raw, str) else list(raw or [])
-        except Exception:
+        except Exception as e:
+            # intents 配置格式非法时回落默认值
+            self.logger.warning(f"intents 配置解析失败(回落默认值): {e}")
             items = json.loads(DEFAULT_INTENTS)
 
         value = 0

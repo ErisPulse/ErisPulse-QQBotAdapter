@@ -104,8 +104,9 @@ class QQBotWebhook:
         if self.rt.bot_id:
             try:
                 await self.adapter.emit_meta("connect", self.rt.bot_id, user_name=self.rt.user_name)
-            except Exception:
-                pass
+            except Exception as e:
+                # connect meta 事件发送失败不阻塞 Webhook 运行（软降级）
+                self.adapter.logger.warning(f"账户 {self.name} 发送 connect meta 失败(软降级): {e}")
 
         self._keepalive_task = asyncio.create_task(self._token_keepalive_loop())
         await self._keepalive_task
@@ -125,7 +126,8 @@ class QQBotWebhook:
         try:
             body = await request.body()
             text = body.decode("utf-8", errors="replace")
-        except Exception:
+        except Exception as e:
+            self.adapter.logger.warning(f"账户 {self.name} Webhook 请求体读取失败: {e}")
             return self._json_response({"code": -1, "message": "invalid body"}, 400)
 
         signature = request.headers.get("X-Signature-Ed25519", "")
@@ -140,6 +142,8 @@ class QQBotWebhook:
         try:
             packet = json.loads(text)
         except ValueError:
+            # 不打印请求体原文（可能含凭据字段）
+            self.adapter.logger.warning(f"账户 {self.name} Webhook 请求体非 JSON({len(text)} 字符)")
             return self._json_response({"code": -1, "message": "invalid json"}, 400)
 
         op = packet.get("op")
@@ -182,7 +186,8 @@ class QQBotWebhook:
                 except Exception as e:
                     self.adapter.logger.warning(f"账户 {self.name} Webhook 模式刷新 Token 失败: {e}")
         except asyncio.CancelledError:
-            pass
+            # 任务取消是停止路径，debug 留痕
+            self.adapter.logger.debug(f"账户 {self.name} Token 保活任务已取消")
 
     def stop(self):
         if self._keepalive_task:
@@ -191,6 +196,7 @@ class QQBotWebhook:
         if self.registered:
             try:
                 self.adapter.sdk.router.unregister_http_route(self._module, self._path)
-            except Exception:
-                pass
+            except Exception as e:
+                # 停止期路由注销属 best-effort 清理，注册标记随后复位
+                self.adapter.logger.debug(f"账户 {self.name} 注销 Webhook 路由失败(忽略): {e}")
             self.registered = False

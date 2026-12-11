@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -90,8 +91,9 @@ class QQBotConverter(BaseConverter):
         if self._logger is not None:
             try:
                 self._logger.debug(msg)
-            except Exception:
-                pass
+            except Exception as e:
+                # 注入日志器自身故障时回退标准 logging 留痕，不中断转换
+                logging.getLogger(__name__).debug(f"转换器日志器故障({e})，原始消息: {msg}")
 
     def convert(self, raw_event: Dict, ws_event_type: str = "") -> Optional[Dict]:
         if not isinstance(raw_event, dict):
@@ -533,14 +535,16 @@ class QQBotConverter(BaseConverter):
                 ts = int(timestamp)
                 return ts // 1000 if ts > 10**12 else ts
             except ValueError:
-                pass
+                # 非整数字符串继续尝试 ISO 8601 解析
+                self._debug(f"时间戳非整数，尝试 ISO 8601 解析: {timestamp!r}")
             try:
                 dt = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
                 return int(dt.timestamp())
             except (ValueError, TypeError):
-                pass
+                # 两种格式均解析失败时回落 0（软降级）
+                self._debug(f"时间戳解析失败，回落 0: {timestamp!r}")
         return 0
 
     def _generate_alt_message(self, segments: List[Dict]) -> str:
