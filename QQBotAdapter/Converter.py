@@ -134,7 +134,6 @@ class QQBotConverter(BaseConverter):
     # ==================== 消息事件 ====================
 
     def _handle_message(self, raw_event: Dict, base_event: Dict, raw_type: str) -> Dict:
-        detail_type = base_event["detail_type"]
         author = raw_event.get("author", {}) or {}
 
         if raw_type == "C2C_MESSAGE_CREATE":

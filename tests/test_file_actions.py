@@ -5,7 +5,6 @@ import base64
 import hashlib
 from types import SimpleNamespace
 
-import pytest
 
 from QQBotAdapter import Core as qq_core
 from QQBotAdapter.Core import QQBotAdapter
