@@ -330,6 +330,8 @@ class QQBotAdapter(sdk.BaseAdapter):
     - 平台原生API方法族（群管理 / 菜单面板 / 流式消息 / 分片上传 / 频道全功能等）
     """
 
+    min_sdk_version = "2.7.1"
+
     _platform = "qqbot"
     AccountConfigClass = QQBotConfig
     ConfigClass = QQBotAdapterConfig
