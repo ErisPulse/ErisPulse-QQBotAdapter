@@ -7,6 +7,7 @@ import random
 import re
 import time as _time
 import urllib.parse
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -109,7 +110,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.3.5"
+__version__ = "5.3.6"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -764,6 +765,91 @@ class QQBotAdapter(sdk.BaseAdapter):
                 data={"impl": "ErisPulse-QQBotAdapter", "version": __version__, "onebot_version": "12"}
             )
 
+        async def upload_file(
+            self,
+            *,
+            type: str,
+            name: str,
+            url: Optional[str] = None,
+            path: Optional[str] = None,
+            data: Optional[bytes] = None,
+            headers: Optional[dict] = None,
+            sha256: Optional[str] = None,
+            target_type: Optional[str] = None,
+            target_id: Optional[str] = None,
+        ) -> dict:
+            """上传文件到 QQ 富媒体资源
+
+            签名扩展（偏离 OB12 标准）：QQ 富媒体上传绑定会话目标，必须提供
+            `target_type`（`user`/`group`）与 `target_id`；返回 `file_id` 为平台
+            file_info（带 TTL），仅可用于同一目标的富媒体消息。
+
+            :param type: 来源类型（url/path/data）
+            :param name: 文件名
+            :param target_type: 上传目标类型（user/group）
+            :param target_id: 上传目标 ID（openid/group_openid）
+            :return: 标准响应，data.file_id 为平台 file_info
+            """
+            params: Dict[str, Any] = {
+                "type": type,
+                "name": name,
+                "target_type": target_type,
+                "target_id": target_id,
+            }
+            if url is not None:
+                params["url"] = url
+            if path is not None:
+                params["path"] = path
+            if data is not None:
+                params["data"] = data
+            if headers is not None:
+                params["headers"] = headers
+            if sha256 is not None:
+                params["sha256"] = sha256
+            return await self._api_call("upload_file", **self._merge_context(params))
+
+        async def upload_file_fragmented_prepare(
+            self,
+            name: str,
+            total_size: int,
+            *,
+            target_type: Optional[str] = None,
+            target_id: Optional[str] = None,
+        ) -> dict:
+            """分片上传 · 准备阶段
+
+            签名扩展（偏离 OB12 标准）：必须提供 `target_type` 与 `target_id`。
+
+            :param name: 文件名
+            :param total_size: 完整文件大小（字节）
+            :param target_type: 上传目标类型（user/group）
+            :param target_id: 上传目标 ID
+            :return: 标准响应，data.file_id 为分片会话 ID
+            """
+            params = {
+                "stage": "prepare",
+                "name": name,
+                "total_size": int(total_size),
+                "target_type": target_type,
+                "target_id": target_id,
+            }
+            return await self._api_call("upload_file_fragmented", **self._merge_context(params))
+
+        async def upload_file_fragmented_transfer(self, file_id: str, offset: int, data: bytes) -> dict:
+            """分片上传 · 传输阶段（逐片写入本地缓冲，finish 时统一上传）"""
+            params = {
+                "stage": "transfer",
+                "file_id": file_id,
+                "offset": int(offset),
+                "data": data,
+            }
+            return await self._api_call("upload_file_fragmented", **self._merge_context(params))
+
+        async def upload_file_fragmented_finish(self, file_id: str, sha256: str) -> dict:
+            """分片上传 · 完成阶段（校验整文件 SHA256 后调用平台分片合并）"""
+            params = {"stage": "finish", "file_id": file_id, "sha256": sha256}
+            return await self._api_call("upload_file_fragmented", **self._merge_context(params))
+
         async def get_supported_actions(self) -> dict:
             actions = set(self._ad._OB12_ROUTES)
             actions.update([
@@ -771,6 +857,9 @@ class QQBotAdapter(sdk.BaseAdapter):
                 "get_self_info", "get_guild_info", "get_guild_list", "get_guild_member_info",
                 "get_guild_member_list", "get_channel_info", "get_channel_list", "set_channel_name",
                 "get_group_info", "get_group_member_info", "get_group_member_list",
+                "upload_file", "upload_file_fragmented",
+                "upload_file_fragmented_prepare", "upload_file_fragmented_transfer",
+                "upload_file_fragmented_finish",
             ])
             return self._ad.make_response(data=sorted(actions))
 
@@ -792,6 +881,7 @@ class QQBotAdapter(sdk.BaseAdapter):
         self._pending_msg_ids: Dict[str, str] = {}
         self._pending_requests: Dict[str, dict] = {}
         self._bot_group_openids: Dict[str, str] = {}
+        self._fragment_uploads: Dict[str, dict] = {}
 
         converter = QQBotConverter(
             bot_id_getter=lambda: self.bot_id,
@@ -1377,6 +1467,9 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         if not isinstance(endpoint, str) or not endpoint:
             return self.make_error(retcode=10001, message="endpoint 不能为空")
 
+        if endpoint in self._FILE_STANDARD_ACTIONS:
+            return await self._handle_file_action(endpoint, account_id, params)
+
         if not endpoint.startswith("/"):
             route = self._OB12_ROUTES.get(endpoint)
             if route is None:
@@ -1392,6 +1485,248 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         if method == "GET":
             return await self._request("GET", endpoint, params=params or None, account_id=account_id)
         return await self._request(method, endpoint, json_body=params or None, account_id=account_id)
+
+    # ==================== 标准文件动作 ====================
+
+    # QQ 富媒体接口绑定会话目标：upload_file / 分片上传需要 target_type + target_id
+    _FILE_STANDARD_ACTIONS = frozenset(
+        {
+            "upload_file",
+            "upload_file_fragmented",
+            "upload_file_fragmented_prepare",
+            "upload_file_fragmented_transfer",
+            "upload_file_fragmented_finish",
+            "get_file",
+            "get_file_fragmented",
+            "get_file_fragmented_prepare",
+            "get_file_fragmented_transfer",
+        }
+    )
+
+    _FRAGMENT_STAGE_BY_ACTION = {
+        "upload_file_fragmented": "",
+        "upload_file_fragmented_prepare": "prepare",
+        "upload_file_fragmented_transfer": "transfer",
+        "upload_file_fragmented_finish": "finish",
+    }
+
+    @staticmethod
+    def _resolve_upload_target(
+        params: Dict[str, Any],
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """解析富媒体上传目标：target_type/target_id 优先，兼容 group_id/user_id"""
+        target_type = params.get("target_type")
+        target_id = params.get("target_id")
+        if not target_type and not target_id:
+            if params.get("group_id"):
+                return "group", str(params["group_id"])
+            if params.get("user_id"):
+                return "user", str(params["user_id"])
+        if target_type in ("group", "user") and target_id:
+            return str(target_type), str(target_id)
+        return None, None
+
+    async def _handle_file_action(
+        self, endpoint: str, account_id: Optional[str], params: Dict
+    ) -> dict:
+        """标准文件动作路由
+
+        `upload_file` 绑定 target_type/target_id 后经富媒体接口返回 file_info
+        （平台 TTL 资源标识）；分片上传按 prepare/transfer/finish 三阶段缓冲后
+        走 `_upload_media_chunked`；QQ 开放平台无文件下载接口，`get_file` 与
+        分片下载返回 10002。
+
+        :param endpoint: 标准动作名
+        :param account_id: 账户名
+        :param params: 动作参数
+        :return: 标准响应
+        """
+        if endpoint == "get_file" or endpoint.startswith("get_file_fragmented"):
+            return self.make_error(
+                retcode=10002,
+                message="QQ 开放平台未提供文件下载接口",
+            )
+        if endpoint == "upload_file":
+            return await self._handle_upload_file(account_id, params)
+        return await self._handle_fragmented_upload(endpoint, account_id, params)
+
+    async def _handle_upload_file(
+        self, account_id: Optional[str], params: Dict
+    ) -> dict:
+        """标准 upload_file：经 /v2/{users|groups}/{id}/files 上传富媒体
+
+        平台扩展参数 target_type（user/group）与 target_id 绑定上传目标；
+        返回的 file_id 为平台 file_info（带 TTL），可直接用于发送同一目标的
+        富媒体消息。
+
+        :param account_id: 账户名
+        :param params: 动作参数（type/name/url/path/data/target_type/target_id）
+        :return: 标准响应，成功时 data.file_id 为平台 file_info
+        """
+        name = str(params.get("name") or "")
+        source_type = str(params.get("type") or "")
+        target_type, target_id = self._resolve_upload_target(params)
+        if not target_type or not target_id:
+            return self.make_error(
+                retcode=10003,
+                message="QQ 富媒体上传需 target_type（user/group）与 target_id",
+            )
+        ref = {
+            "url": params.get("url"),
+            "path": params.get("path"),
+            "data": params.get("data"),
+        }.get(source_type)
+        if source_type not in ("url", "path", "data") or not ref:
+            return self.make_error(
+                retcode=10003,
+                message=f"upload_file 参数错误: type={source_type!r} 缺少对应来源",
+            )
+
+        result = await self._upload_media(
+            ref,
+            target_type,
+            target_id,
+            file_name=name or None,
+            account_id=account_id,
+            return_result=True,
+        )
+        if not isinstance(result, dict):
+            return self.make_error(retcode=34100, message="上传富媒体失败")
+        if result.get("status") != "ok":
+            return result
+        file_info = (result.get("data") or {}).get("file_info", "")
+        if not file_info:
+            return self.make_error(
+                retcode=34100,
+                message="上传响应缺少 file_info",
+                raw=result.get("qqbot_raw"),
+            )
+        response = self.make_response(
+            status="ok",
+            retcode=0,
+            data={"file_id": file_info, "name": name, "target_type": target_type, "target_id": target_id},
+            message_id="",
+            message="",
+            raw=result.get("qqbot_raw"),
+        )
+        response["qqbot_raw"] = result.get("qqbot_raw")
+        return response
+
+    async def _handle_fragmented_upload(
+        self, endpoint: str, account_id: Optional[str], params: Dict
+    ) -> dict:
+        """标准分片上传：prepare 建会话 → transfer 逐片缓冲 → finish 走分片合并
+
+        QQ 的 upload_prepare 需要整文件哈希，prepare 阶段无法取得；适配器按
+        OB12 阶段在本地缓冲分片，finish 时调用既有 `_upload_media_chunked`
+        （upload_prepare → PUT → upload_part_finish → 合并）。
+
+        :param endpoint: 分片动作名
+        :param account_id: 账户名
+        :param params: 动作参数（stage/name/total_size/file_id/offset/data/sha256）
+        :return: 标准响应
+        """
+        stage = str(
+            params.get("stage") or self._FRAGMENT_STAGE_BY_ACTION.get(endpoint, "")
+        )
+        if stage == "prepare":
+            target_type, target_id = self._resolve_upload_target(params)
+            if not target_type or not target_id:
+                return self.make_error(
+                    retcode=10003,
+                    message="QQ 分片上传需 target_type（user/group）与 target_id",
+                )
+            name = str(params.get("name") or "file.bin")
+            total_size = int(params.get("total_size") or 0)
+            if total_size <= 0:
+                return self.make_error(retcode=10003, message="分片上传需 total_size")
+            file_id = f"frag:{uuid.uuid4().hex}"
+            self._fragment_uploads[file_id] = {
+                "name": name,
+                "total_size": total_size,
+                "target_type": target_type,
+                "target_id": target_id,
+                "file_type": int(
+                    params.get("file_type") or self._infer_file_type(name)
+                ),
+                "account_id": account_id,
+                "buffer": bytearray(),
+            }
+            return self.make_response(
+                data={"file_id": file_id, "name": name, "total_size": total_size}
+            )
+
+        file_id = str(params.get("file_id") or "")
+        state = self._fragment_uploads.get(file_id)
+        if state is None:
+            return self.make_error(retcode=10003, message=f"未知的分片上传会话: {file_id}")
+
+        if stage == "transfer":
+            offset = int(params.get("offset") or 0)
+            chunk = params.get("data")
+            if isinstance(chunk, str):
+                import base64 as _b64
+
+                try:
+                    chunk = _b64.b64decode(chunk)
+                except Exception:
+                    return self.make_error(retcode=10003, message="分片数据不是有效 Base64")
+            if not isinstance(chunk, (bytes, bytearray)):
+                return self.make_error(retcode=10003, message="分片数据必须是字节")
+            if offset != len(state["buffer"]):
+                return self.make_error(
+                    retcode=10003,
+                    message=f"分片偏移不连续: 期望 {len(state['buffer'])}，收到 {offset}",
+                )
+            if len(state["buffer"]) + len(chunk) > state["total_size"]:
+                return self.make_error(retcode=10003, message="分片数据超过 total_size")
+            state["buffer"].extend(chunk)
+            return self.make_response(data={"received": len(state["buffer"])})
+
+        if stage == "finish":
+            data = bytes(state["buffer"])
+            if len(data) != state["total_size"]:
+                return self.make_error(
+                    retcode=10003,
+                    message=f"分片未收齐: {len(data)}/{state['total_size']}",
+                )
+            expected = str(params.get("sha256") or "").lower()
+            actual = hashlib.sha256(data).hexdigest()
+            if expected and expected != actual:
+                return self.make_error(retcode=10003, message="整文件 SHA256 校验失败")
+            result = await self._upload_media_chunked(
+                data,
+                state["target_type"],
+                state["target_id"],
+                state["file_type"],
+                account_id=state["account_id"],
+                file_name=state["name"],
+                return_result=True,
+            )
+            if not isinstance(result, dict):
+                return self.make_error(retcode=34100, message="分片上传失败")
+            if result.get("status") != "ok":
+                return result
+            file_info = (result.get("data") or {}).get("file_info", "")
+            if not file_info:
+                return self.make_error(
+                    retcode=34100,
+                    message="分片上传响应缺少 file_info",
+                    raw=result.get("qqbot_raw"),
+                )
+            self._fragment_uploads.pop(file_id, None)
+            response = self.make_response(
+                status="ok",
+                retcode=0,
+                data={"file_id": file_info, "name": state["name"]},
+                message_id="",
+                message="",
+                raw=result.get("qqbot_raw"),
+            )
+            response["qqbot_raw"] = result.get("qqbot_raw")
+            return response
+
+        return self.make_error(retcode=10003, message=f"不支持的分片阶段: {stage!r}")
 
     # ==================== 消息发送核心 ====================
 
@@ -1723,8 +2058,12 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         *,
         account_id: Optional[str] = None,
         file_name: Optional[str] = None,
-    ) -> Optional[str]:
-        """上传富媒体，返回 file_info；支持 URL / 本地路径 / 二进制，大文件自动分片"""
+        return_result: bool = False,
+    ) -> Optional[str] | dict:
+        """上传富媒体，返回 file_info；支持 URL / 本地路径 / 二进制，大文件自动分片
+
+        :param return_result: True 时返回最终标准响应（含 qqbot_raw），失败不再返回 None
+        """
         ft = file_type or self._infer_file_type(file_name or file)
         payload: Dict[str, Any] = {"file_type": ft, "srv_send_msg": False}
         is_url = isinstance(file, str) and file.startswith(("http://", "https://"))
@@ -1740,7 +2079,13 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             fname = file_name or (os.path.basename(str(file)) if isinstance(file, str) else DEFAULT_FILE_NAMES[ft])
             if len(data) > CHUNK_THRESHOLD:
                 return await self._upload_media_chunked(
-                    data, target_type, target_id, ft, account_id=account_id, file_name=fname
+                    data,
+                    target_type,
+                    target_id,
+                    ft,
+                    account_id=account_id,
+                    file_name=fname,
+                    return_result=return_result,
                 )
             payload["file_data"] = base64.b64encode(data).decode("utf-8")
             payload["file_name"] = fname
@@ -1763,7 +2108,13 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             fname = file_name or self._url_basename(file) or DEFAULT_FILE_NAMES[ft]
             if len(data) > CHUNK_THRESHOLD:
                 return await self._upload_media_chunked(
-                    data, target_type, target_id, ft, account_id=account_id, file_name=fname
+                    data,
+                    target_type,
+                    target_id,
+                    ft,
+                    account_id=account_id,
+                    file_name=fname,
+                    return_result=return_result,
                 )
             retry_payload: Dict[str, Any] = {
                 "file_type": ft,
@@ -1775,12 +2126,12 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
 
         if result.get("status") != "ok":
             self.logger.error(f"上传媒体失败: {result.get('message')}")
-            return None
+            return result if return_result else None
         file_info = (result.get("data") or {}).get("file_info", "")
         if not file_info:
             self.logger.error("上传媒体响应缺少 file_info")
-            return None
-        return file_info
+            return result if return_result else None
+        return result if return_result else file_info
 
     async def _upload_media_chunked(
         self,
@@ -1791,8 +2142,12 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         *,
         account_id: Optional[str] = None,
         file_name: Optional[str] = None,
-    ) -> Optional[str]:
-        """大文件分片上传：upload_prepare → PUT 预签名分片 → upload_part_finish → 合并"""
+        return_result: bool = False,
+    ) -> Optional[str] | dict:
+        """大文件分片上传：upload_prepare → PUT 预签名分片 → upload_part_finish → 合并
+
+        :param return_result: True 时返回最终标准响应（含 qqbot_raw），失败不再返回 None
+        """
         seg = "users" if target_type == "user" else "groups"
         fname = file_name or DEFAULT_FILE_NAMES[file_type]
         prepare_body = {
@@ -1808,13 +2163,13 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         )
         if result.get("status") != "ok":
             self.logger.error(f"分片上传 prepare 失败: {result.get('message')}")
-            return None
+            return result if return_result else None
         prep = result.get("data") or {}
         upload_id = prep.get("upload_id", "")
         parts = prep.get("parts", []) or []
         if not upload_id or not parts:
             self.logger.error("分片上传 prepare 响应缺少 upload_id/parts")
-            return None
+            return result if return_result else None
 
         for part in parts:
             index = int(part.get("index", 0))
@@ -1830,7 +2185,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
                 )
             except (ClientError, Exception) as e:
                 self.logger.error(f"分片 PUT 失败 (index={index}): {e}")
-                return None
+                return result if return_result else None
             finish_result = await self._request(
                 "POST",
                 f"/v2/{seg}/{target_id}/upload_part_finish",
@@ -1844,7 +2199,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             )
             if finish_result.get("status") != "ok":
                 self.logger.error(f"分片 finish 失败 (index={index}): {finish_result.get('message')}")
-                return None
+                return finish_result if return_result else None
 
         merge_result = await self._request(
             "POST",
@@ -1854,8 +2209,10 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         )
         if merge_result.get("status") != "ok":
             self.logger.error(f"分片合并失败: {merge_result.get('message')}")
-            return None
+            return merge_result if return_result else None
         file_info = (merge_result.get("data") or {}).get("file_info", "")
+        if return_result:
+            return merge_result
         return file_info or None
 
     # ==================== 请求操作（入群申请） ====================

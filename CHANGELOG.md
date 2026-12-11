@@ -7,6 +7,12 @@
 
 ---
 
+## [5.3.6] - 2026/12/11
+
+### 新增
+
+- 标准 `upload_file` 经富媒体接口上传并返回平台 `file_info` 作为 `file_id`（需 `target_type`/`target_id` 绑定目标）；分片上传按 prepare/transfer/finish 缓冲后走平台分片合并流程。
+
 ## [5.3.5] - 2026/12/09
 
 ### 修复
