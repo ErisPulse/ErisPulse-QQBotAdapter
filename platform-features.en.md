@@ -8,9 +8,9 @@ QQBotAdapter is built on the QQ official bot (QQ OpenAPI) protocol. It integrate
 
 ## Document Info
 
-- Module version: 5.3.6
+- Module version: 5.3.10
 - Maintainer: ErisPulse
-- Last updated: 2026-12-11
+- Last updated: 2026-12-13
 
 ## Overview
 
@@ -76,6 +76,8 @@ This section describes how the adapter aligns with the ErisPulse standardization
 ### Error code normalization (5.3.x)
 
 - **Platform errors unified to 34100**: when the QQ official API returns an error, `retcode=34100` is returned; the original response (including official `code`/`message`) is kept in `qqbot_raw` (media upload failures also use 34100)
+- **Unknown codes normalized (intentional)**: error codes with unpublished semantics (e.g. `49001`) are likewise normalized to `retcode=34100` with no local semantic mapping; callers read `qqbot_raw.code` for the concrete platform error
+- **Notice codes treated as success**: official notice codes `304023` / `304024` are warnings and return a success response (`retcode=0`); the original response is kept in `qqbot_raw`
 - **Timeout 33001**: API call timeouts return `retcode=33001` (the former 32000 is no longer used)
 - **Missing recall context 10003**: `delete_message` returns `retcode=10003` (parameter error) when the message ownership context is not found
 - **Request family keeps 34001/34003**: a nonexistent or expired request returns `34001`; a request context missing routing parameters returns `34003`
