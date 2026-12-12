@@ -8,7 +8,7 @@ QQBotAdapter is built on the QQ official bot (QQ OpenAPI) protocol. It integrate
 
 ## Document Info
 
-- Module version: 5.3.10
+- Module version: 5.3.11
 - Maintainer: ErisPulse
 - Last updated: 2026-12-13
 
