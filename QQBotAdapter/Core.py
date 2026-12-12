@@ -110,7 +110,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.3.10"
+__version__ = "5.3.11"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -335,6 +335,9 @@ class QQBotAdapter(sdk.BaseAdapter):
     _platform = "qqbot"
     AccountConfigClass = QQBotConfig
     ConfigClass = QQBotAdapterConfig
+
+    # 未知平台错误码归一化映射（契约可审计）；原始 code 保留在 qqbot_raw
+    ERROR_CODE_NORMALIZATION: Dict[int, int] = {49001: 34100}
 
     # ==================== OneBot12 标准动作 → 平台端点路由表 ====================
 
