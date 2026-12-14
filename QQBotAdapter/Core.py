@@ -110,7 +110,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.3.12"
+__version__ = "5.4.0"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -343,6 +343,7 @@ class QQBotAdapter(sdk.BaseAdapter):
 
     _OB12_ROUTES: Dict[str, Tuple[str, str]] = {
         "get_self_info": ("GET", "/users/@me"),
+        "get_user_info": ("GET", "/v2/users/{user_id}/info"),
         "get_group_info": ("GET", "/v2/groups/{group_id}/info"),
         "get_group_member_info": ("GET", "/v2/groups/{group_id}/members/{user_id}"),
         "get_group_member_list": ("GET", "/v2/groups/{group_id}/members"),
@@ -364,6 +365,12 @@ class QQBotAdapter(sdk.BaseAdapter):
         def __init__(self, adapter, target_type=None, target_id=None, account_id=None, rules=None):
             super().__init__(adapter, target_type, target_id, account_id, rules)
             self._keyboard = None
+            self._wakeup = False
+
+        def Wakeup(self):
+            """将下一条单聊消息标记为互动召回消息（is_wakeup，与 msg_id/event_id 互斥）"""
+            self._wakeup = True
+            return self
 
         def Keyboard(self, keyboard):
             """
@@ -394,6 +401,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             template_id: Optional[int] = None,
             custom_template_id: Optional[str] = None,
             kv: Optional[list] = None,
+            force_verify_image_resource: bool = False,
             **kwargs,
         ):
             """
@@ -403,6 +411,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             :param template_id: 模板ID（数字）
             :param custom_template_id: 自定义模板ID（字符串）
             :param kv: 模板参数列表
+            :param force_verify_image_resource: 校验图片转存结果；转存失败时中断发送
             :return: asyncio.Task
 
             :example:
@@ -418,6 +427,8 @@ class QQBotAdapter(sdk.BaseAdapter):
                 data["kv"] = kv or []
             else:
                 data["content"] = content or ""
+            if force_verify_image_resource:
+                data["force_verify_image_resource"] = True
             return self.Raw_ob12([{"type": "markdown", "data": data}], **kwargs)
 
         def MergeForward(self, nodes, title: str = "合并聊天记录"):
@@ -482,6 +493,37 @@ class QQBotAdapter(sdk.BaseAdapter):
             """
             return self.Raw_ob12([{"type": "embed", "data": embed_data}], **kwargs)
 
+        def Card(self, title: str, description: str, url: str, pic_url: str, **kwargs):
+            """
+            发送图文卡片（msg_type=8，type=tuwen）
+
+            :param title: 标题（1-50 字符）
+            :param description: 描述（1-200 字符）
+            :param url: 跳转链接（https，≤1024 字符）
+            :param pic_url: 图片链接（https，≤1024 字符）
+            :return: asyncio.Task
+
+            :example:
+            >>> await qqbot.Send.To("group", gid).Card("标题", "描述", "https://...", "https://...png")
+            """
+            return self.Raw_ob12(
+                [
+                    {
+                        "type": "qqbot_card",
+                        "data": {
+                            "type": "tuwen",
+                            "content": {
+                                "title": title,
+                                "description": description,
+                                "url": url,
+                                "pic_url": pic_url,
+                            },
+                        },
+                    }
+                ],
+                **kwargs,
+            )
+
         def Stream(
             self,
             content: str,
@@ -532,13 +574,16 @@ class QQBotAdapter(sdk.BaseAdapter):
             self._reply_message_id = None
             self._at_all = False
             self._keyboard = None
+            self._wakeup = False
 
         def Raw_ob12(self, message, **kwargs):
             """
             发送 OneBot12 消息段（QQ官方协议实现）
 
-            支持段：text / mention(at) / mention_all / reply / face / image / voice / video / file / markdown / ark / embed
+            支持段：text / mention(at) / mention_all / reply / face / image / voice / video / file / markdown / ark / embed / qqbot_card
             """
+            if self._wakeup:
+                kwargs.setdefault("is_wakeup", True)
             async def _do():
                 try:
                     # node 段解析：纯 node 列表自动路由合并转发；混合列表降级为纯文本
@@ -602,6 +647,142 @@ class QQBotAdapter(sdk.BaseAdapter):
                 "user_displayname": u.get("nickname") or u.get("username", ""),
             }
             return r
+
+        async def get_user_info(self, user_id: str) -> dict:
+            """获取用户基本信息（GET /v2/users/{openid}/info）"""
+            r = await self._ad._request(
+                "GET", f"/v2/users/{user_id}/info", account_id=self._account_id
+            )
+            if r.get("status") != "ok":
+                return r
+            u = r.get("data") or {}
+            r["data"] = {
+                "user_id": str(user_id),
+                "user_name": u.get("username", ""),
+                "user_displayname": u.get("username", ""),
+                "user_avatar": u.get("avatar", ""),
+                "qqbot_union_openid": u.get("union_openid", ""),
+                "qqbot_allow_proactive_msg": bool(u.get("allow_proactive_msg", False)),
+            }
+            return r
+
+        async def generate_url_link(self, callback_data: str = "") -> dict:
+            """生成机器人分享链接（POST /v2/generate_url_link）"""
+            return await self._ad._request(
+                "POST",
+                "/v2/generate_url_link",
+                json_body={"callback_data": str(callback_data or "")},
+                account_id=self._account_id,
+            )
+
+        async def media_prepare(self, file_name: str, file_size: int,
+                                content_type: str, md5: str, sha1: str) -> dict:
+            """申请素材图片上传（POST /v2/media-images/prepare）"""
+            return await self._ad._request(
+                "POST",
+                "/v2/media-images/prepare",
+                json_body={
+                    "file_name": file_name,
+                    "file_size": int(file_size),
+                    "content_type": content_type,
+                    "md5": md5,
+                    "sha1": sha1,
+                },
+                account_id=self._account_id,
+            )
+
+        async def media_complete(self, upload_id: str, md5: str) -> dict:
+            """完成素材图片上传（POST /v2/media-images/complete）"""
+            return await self._ad._request(
+                "POST",
+                "/v2/media-images/complete",
+                json_body={"upload_id": upload_id, "md5": md5},
+                account_id=self._account_id,
+            )
+
+        async def media_list(self, cursor: str = "") -> dict:
+            """查询有效素材图片（GET /v2/media-images）"""
+            params = {"cursor": cursor} if cursor else None
+            return await self._ad._request(
+                "GET", "/v2/media-images", params=params, account_id=self._account_id
+            )
+
+        async def media_delete(self, image_id: str) -> dict:
+            """删除素材图片（DELETE /v2/media-images/{image_id}/delete）"""
+            return await self._ad._request(
+                "DELETE",
+                f"/v2/media-images/{image_id}/delete",
+                account_id=self._account_id,
+            )
+
+        @staticmethod
+        def _guess_image_mime(data: bytes) -> str:
+            if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                return "image/png"
+            if data.startswith(b"\xff\xd8"):
+                return "image/jpeg"
+            if data.startswith(b"GIF8"):
+                return "image/gif"
+            if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+                return "image/webp"
+            return ""
+
+        async def upload_markdown_image(self, file, file_name: Optional[str] = None) -> dict:
+            """上传 Markdown 素材图片，返回 qqbot-media:// 引用与预览链接"""
+            ad = self._ad
+            if isinstance(file, str) and file.startswith(("http://", "https://")):
+                data = await ad._download_media_bytes(file)
+                if not file_name:
+                    file_name = file.rsplit("/", 1)[-1].split("?")[0] or "image"
+            else:
+                data = ad._read_media_bytes(file)
+            if not data:
+                return ad.make_error(retcode=10003, message="无法读取图片内容")
+
+            content_type = self._guess_image_mime(data)
+            if not content_type:
+                return ad.make_error(
+                    retcode=10003, message="仅支持 png/jpeg/gif/webp 图片"
+                )
+            if len(data) > 10 * 1024 * 1024:
+                return ad.make_error(retcode=10003, message="图片超过 10MB 上限")
+            name = file_name or f"image.{content_type.split('/')[-1]}"
+            md5 = hashlib.md5(data).hexdigest()
+            sha1 = hashlib.sha1(data).hexdigest()
+
+            prepared = await self.media_prepare(name, len(data), content_type, md5, sha1)
+            if prepared.get("status") != "ok":
+                return prepared
+            pdata = prepared.get("data") or {}
+            upload_id = pdata.get("upload_id", "")
+            presigned_url = pdata.get("presigned_url", "")
+            if not upload_id or not presigned_url:
+                return ad.make_error(retcode=34100, message="素材上传申请响应缺少字段", raw=prepared)
+
+            try:
+                resp = await client.put(
+                    presigned_url,
+                    data=data,
+                    headers={"Content-Type": content_type},
+                    timeout=120,
+                )
+            except ClientTimeoutError:
+                return ad.make_error(retcode=33001, message="素材图片上传超时")
+            except ClientError as e:
+                return ad.make_error(retcode=33000, message=f"素材图片上传失败: {e}")
+            if getattr(resp, "status", 0) >= 400:
+                return ad.make_error(
+                    retcode=34100, message=f"素材图片上传失败: HTTP {resp.status}"
+                )
+
+            completed = await self.media_complete(upload_id, md5)
+            if completed.get("status") != "ok":
+                return completed
+            cdata = completed.get("data") or {}
+            result = dict(cdata)
+            if cdata.get("url"):
+                result["markdown"] = f"![]({cdata['url']})"
+            return ad.make_response(data=result, raw=completed)
 
         async def get_guild_info(self, guild_id: str) -> dict:
             r = await self._ad._request("GET", f"/guilds/{guild_id}", account_id=self._account_id)
@@ -702,7 +883,11 @@ class QQBotAdapter(sdk.BaseAdapter):
             if r.get("status") != "ok":
                 return r
             g = r.get("data") or {}
-            r["data"] = {"group_id": str(g.get("group_openid", group_id)), "group_name": g.get("group_name", "")}
+            r["data"] = {
+                "group_id": str(g.get("group_openid", group_id)),
+                "group_name": g.get("group_name", ""),
+                "qqbot_union_group_openid": g.get("union_group_openid", ""),
+            }
             return r
 
         async def get_group_member_info(self, group_id: str, user_id: str) -> dict:
@@ -1760,6 +1945,34 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
 
     # ==================== 消息发送核心 ====================
 
+    @staticmethod
+    def _build_tuwen_card(data: dict) -> Tuple[Optional[dict], Optional[str]]:
+        """校验并构建图文卡片（msg_type=8，type=tuwen）"""
+        content = data.get("content") if isinstance(data.get("content"), dict) else data
+        card_type = str(data.get("type") or "tuwen")
+        if card_type != "tuwen":
+            return None, f"不支持的卡片类型: {card_type}"
+        title = str(content.get("title") or "")
+        description = str(content.get("description") or "")
+        url = str(content.get("url") or "")
+        pic_url = str(content.get("pic_url") or "")
+        if not 1 <= len(title) <= 50:
+            return None, "图文卡片 title 需为 1-50 字符"
+        if not 1 <= len(description) <= 200:
+            return None, "图文卡片 description 需为 1-200 字符"
+        for name, value in (("url", url), ("pic_url", pic_url)):
+            if not value.startswith("https://") or len(value) > 1024:
+                return None, f"图文卡片 {name} 必须为 https 链接且不超过 1024 字符"
+        return {
+            "type": "tuwen",
+            "content": {
+                "title": title,
+                "description": description,
+                "url": url,
+                "pic_url": pic_url,
+            },
+        }, None
+
     async def _send_segments(
         self,
         segments: List[dict],
@@ -1788,6 +2001,8 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         markdown_data: Optional[dict] = None
         ark_data: Optional[dict] = None
         embed_data: Optional[dict] = None
+        card_data: Optional[dict] = None
+        is_wakeup = bool(kwargs.get("is_wakeup"))
         msg_id = str(kwargs.get("msg_id") or "")
         event_id = str(kwargs.get("event_id") or "")
         has_reply = False
@@ -1829,13 +2044,15 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
                 keyboard = self._normalize_keyboard(data.get("rows", data))
             elif seg_type == "ark":
                 ark_data = data
+            elif seg_type in ("qqbot_card", "card"):
+                card_data = data
             elif seg_type == "embed":
                 embed_data = data
             else:
                 self.logger.warning(f"忽略不支持的消息段: {seg_type}")
 
-        # 被动回复兜底：使用最近一次收到的消息
-        if not msg_id and not event_id and target_id:
+        # 被动回复兜底：使用最近一次收到的消息（互动召回消息不参与）
+        if not is_wakeup and not msg_id and not event_id and target_id:
             msg_id = self._pending_msg_ids.get(f"{target_type}:{target_id}", "")
 
         content = "".join(text_parts).strip()
@@ -1861,8 +2078,30 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             msg_type = 4
         if media_ref and is_v2:
             msg_type = 7
+        if card_data is not None:
+            if not is_v2:
+                return self.make_error(retcode=10003, message="图文卡片仅支持用户/群聊场景")
+            if text_parts or markdown_data is not None or media_ref or ark_data is not None:
+                return self.make_error(
+                    retcode=10003, message="图文卡片不能与其他消息内容混发"
+                )
+            card, card_error = self._build_tuwen_card(card_data)
+            if card_error:
+                return self.make_error(retcode=10003, message=card_error)
+            msg_type = 8
 
         params: Dict[str, Any] = {"msg_type": msg_type}
+
+        if is_wakeup:
+            if target_type != "user":
+                return self.make_error(retcode=10003, message="is_wakeup 仅支持单聊")
+            if msg_id or event_id:
+                return self.make_error(
+                    retcode=10003, message="is_wakeup 与 msg_id/event_id 互斥"
+                )
+            params["is_wakeup"] = True
+        if msg_type == 8:
+            params["card"] = card
 
         if msg_type in (0, 7):
             params["content"] = content or " "
@@ -1875,10 +2114,15 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
                     md["custom_template_id"] = markdown_data["custom_template_id"]
                 else:
                     md["template_id"] = markdown_data["template_id"]
+                if markdown_data.get("force_verify_image_resource"):
+                    md["force_verify_image_resource"] = True
                 params["markdown"] = md
             else:
                 md_content = (markdown_data or {}).get("content", "") or content
-                params["markdown"] = {"content": md_content or " "}
+                md = {"content": md_content or " "}
+                if (markdown_data or {}).get("force_verify_image_resource"):
+                    md["force_verify_image_resource"] = True
+                params["markdown"] = md
         elif msg_type == 3:
             params["ark"] = {
                 "template_id": (ark_data or {}).get("template_id", 0),

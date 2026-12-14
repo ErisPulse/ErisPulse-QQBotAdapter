@@ -8,7 +8,7 @@ QQBotAdapter построен на протоколе официального �
 
 ## Информация о документе
 
-- Версия модуля: 5.3.12
+- Версия модуля: 5.4.0
 - Сопровождающий: ErisPulse
 - Обновлено: 2026-12-13
 
@@ -21,6 +21,16 @@ QQBotAdapter построен на протоколе официального �
 - Корень API: `https://api.bot.qq.com` (единый официальный домен с v5; sandbox упразднён)
 - Совместимость с OneBot12: полное покрытие отправки/получения сообщений, событий, **стандартных Api-действий** и **операций запросов**
 - Несколько аккаунтов: поддерживается; любые аккаунты в `accounts` работают параллельно (режимы websocket/webhook можно смешивать)
+
+## Синхронизация с официальной документацией v5.4.0
+
+- Поля событий: групповые/C2C-сообщения дополнены `member_nickname`, `avatar`, `union_openid`, `union_group_openid`, `member_role` (маппинг в стандартный `role`).
+- Структурированные карточки и цитаты: `ark_data` → сегмент `qqbot_ark` (включая `ark_type=picture`); `msg_elements` → сегмент `qqbot_quote`.
+- Отправка rich-media карточек: `Send.Card(title, description, url, pic_url)` (`msg_type=8`).
+- Информация о пользователе: стандартный `get_user_info(user_id)` (GET /v2/users/{openid}/info).
+- Управление материалами: `Api.media_prepare/complete/list/delete`, `Api.upload_markdown_image()`.
+- Ссылка для приглашения: `Api.generate_url_link(callback_data)`.
+- Параметры отправки: Markdown `force_verify_image_resource`; C2C `Send.Wakeup()` (`is_wakeup`).
 
 ## Конфигурация
 
@@ -238,7 +248,7 @@ result = await qqbot.Api.get_version()  # {"impl": "ErisPulse-QQBotAdapter", "on
 result = await qqbot.Api.Using("account2").get_self_info()
 ```
 
-Поддерживаемые стандартные действия: `get_self_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented` (включая поэтапные методы). Неподдерживаемые действия возвращают `retcode=10002` (например `get_friend_list`, для которого нет соответствующего официального эндпоинта QQ).
+Поддерживаемые стандартные действия: `get_self_info` / `get_user_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented` (включая поэтапные методы). Неподдерживаемые действия возвращают `retcode=10002` (например `get_friend_list`, для которого нет соответствующего официального эндпоинта QQ).
 
 ### Стандартные файловые действия
 

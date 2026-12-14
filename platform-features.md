@@ -8,7 +8,7 @@ QQBotAdapter 是基于QQ官方机器人（QQ OpenAPI）协议构建的适配器�
 
 ## 文档信息
 
-- 对应模块版本: 5.3.12
+- 对应模块版本: 5.4.0
 - 维护者: ErisPulse
 - 最后更新: 2026-12-14
 
@@ -21,6 +21,26 @@ QQBotAdapter 是基于QQ官方机器人（QQ OpenAPI）协议构建的适配器�
 - API根地址：`https://api.bot.qq.com`（v5 起官方统一域名，sandbox 已废弃）
 - OneBot12兼容：消息收发、事件、**标准Api动作**、**请求操作**全覆盖
 - 多账户：支持，`accounts` 下任意账户并行（可混合 websocket/webhook 模式）
+
+## v5.4.0 官方文档增量
+
+- **事件字段**：群/C2C 消息补充 `member_nickname`、`avatar`、`union_openid`、`union_group_openid`、`member_role`（映射标准 `role`）；群@ `mentions` 补充群昵称/角色/范围（`qqbot_*` 扩展字段）。
+- **结构化卡片/引用接收**：`ark_data` → `qqbot_ark` 段（含 `ark_type=picture`）；`msg_elements` → `qqbot_quote` 段。
+- **图文卡片发送**：`Send.Card(title, description, url, pic_url)`（`msg_type=8`，本地校验）。
+- **用户信息**：标准 `get_user_info(user_id)`（GET /v2/users/{openid}/info）。
+- **素材管理**：`Api.media_prepare/complete/list/delete`、`Api.upload_markdown_image()`（`qqbot-media://` 引用）。
+- **分享链接**：`Api.generate_url_link(callback_data)`。
+- **发送参数**：Markdown `force_verify_image_resource`；单聊 `Send.Wakeup()`（`is_wakeup`）。
+
+```python
+await qqbot.Send.To("group", gid).Card("标题", "描述", "https://...", "https://...png")
+await qqbot.Send.To("group", gid).Markdown("# 标题", force_verify_image_resource=True)
+await qqbot.Send.To("user", uid).Wakeup().Text("召回消息")
+
+info = await qqbot.Api.get_user_info(user_openid)            # {user_id, user_name, user_avatar, ...}
+link = await qqbot.Api.generate_url_link("invite_cb")        # {url}
+img = await qqbot.Api.upload_markdown_image("./a.png")       # {image_id, url, markdown}
+```
 
 ## 配置说明
 
@@ -238,7 +258,7 @@ result = await qqbot.Api.get_version()  # {"impl": "ErisPulse-QQBotAdapter", "on
 result = await qqbot.Api.Using("account2").get_self_info()
 ```
 
-支持的标准动作：`get_self_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented`（含阶段方法）。不支持的动作返回 `retcode=10002`（如 `get_friend_list`，QQ官方无对应接口）。
+支持的标准动作：`get_self_info` / `get_user_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented`（含阶段方法）。不支持的动作返回 `retcode=10002`（如 `get_friend_list`，QQ官方无对应接口）。
 
 ### 标准文件动作
 
@@ -397,6 +417,10 @@ webhook_path = "/webhook"    # 多 webhook 账户自动追加账户名避免冲�
 6. `event_id` 不能与富媒体混发（官方限制），适配器自动降级处理
 7. 发送可能触发审核，结果通过 `qqbot_audit_pass` / `qqbot_audit_reject` 事件通知
 8. 程序退出调用 `shutdown()` 释放资源
+9. **事件字段（5.4.0）**：群/C2C 消息事件补充 `user_avatar`、标准 `role`（群）及扩展 `qqbot_union_openid` / `qqbot_union_group_openid` / `qqbot_member_nickname` / `qqbot_member_role`
+10. **新消息段（5.4.0）**：`qqbot_ark`（结构化卡片，含 `ark_type`/`ark_name`/`fields`）与 `qqbot_quote`（引用消息元素 `elements`）
+11. **被动回复规则（2026-11）**：单聊 60 分钟 4 次；群聊 60 分钟 5 次（群主/管理员 50 次）；群消息 `msg_id` 可用于私聊回复发送者（需好友关系，次数与群内回复共用）
+12. **群消息撤回错误码（2026-11）**：平台通过错误码区分"消息已撤回/被其他成员撤回"，适配器透传原始 `code`/`message`（保留在 `qqbot_raw`）
 
 ## 使用示例
 

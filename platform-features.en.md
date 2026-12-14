@@ -8,7 +8,7 @@ QQBotAdapter is built on the QQ official bot (QQ OpenAPI) protocol. It integrate
 
 ## Document Info
 
-- Module version: 5.3.12
+- Module version: 5.4.0
 - Maintainer: ErisPulse
 - Last updated: 2026-12-14
 
@@ -21,6 +21,16 @@ QQBotAdapter is built on the QQ official bot (QQ OpenAPI) protocol. It integrate
 - API root: `https://api.bot.qq.com` (official unified domain since v5; sandbox deprecated)
 - OneBot12 compatibility: full coverage of message send/receive, events, **standard Api actions** and **request operations**
 - Multi-account: supported; any accounts under `accounts` run in parallel (websocket/webhook modes can be mixed)
+
+## v5.4.0 Documentation Sync
+
+- Event fields: group/C2C messages add `member_nickname`, `avatar`, `union_openid`, `union_group_openid`, `member_role` (mapped to standard `role`).
+- Structured cards and quotes: `ark_data` → `qqbot_ark` segment (including `ark_type=picture`); `msg_elements` → `qqbot_quote` segment.
+- Rich-media card send: `Send.Card(title, description, url, pic_url)` (`msg_type=8`).
+- User info: standard `get_user_info(user_id)` (GET /v2/users/{openid}/info).
+- Material management: `Api.media_prepare/complete/list/delete`, `Api.upload_markdown_image()`.
+- Share link: `Api.generate_url_link(callback_data)`.
+- Send options: Markdown `force_verify_image_resource`; C2C `Send.Wakeup()` (`is_wakeup`).
 
 ## Configuration
 
@@ -238,7 +248,7 @@ result = await qqbot.Api.get_version()  # {"impl": "ErisPulse-QQBotAdapter", "on
 result = await qqbot.Api.Using("account2").get_self_info()
 ```
 
-Supported standard actions: `get_self_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented` (including stage methods). Unsupported actions return `retcode=10002` (e.g. `get_friend_list`, which has no corresponding QQ official endpoint).
+Supported standard actions: `get_self_info` / `get_user_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented` (including stage methods). Unsupported actions return `retcode=10002` (e.g. `get_friend_list`, which has no corresponding QQ official endpoint).
 
 ### Standard file actions
 

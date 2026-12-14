@@ -8,7 +8,7 @@ QQBotAdapter 是基於QQ官方機器人（QQ OpenAPI）協議構建的適配器�
 
 ## 文件訊息
 
-- 對應模塊版本: 5.3.12
+- 對應模塊版本: 5.4.0
 - 維護者: ErisPulse
 - 最後更新: 2026-12-14
 
@@ -21,6 +21,16 @@ QQBotAdapter 是基於QQ官方機器人（QQ OpenAPI）協議構建的適配器�
 - API根地址：`https://api.bot.qq.com`（v5 起官方統一域名，sandbox 已廢棄）
 - OneBot12相容：訊息收發、事件、**標準Api動作**、**請求操作**全覆蓋
 - 多帳戶：支持，`accounts` 下任意帳戶並行（可混合 websocket/webhook 模式）
+
+## v5.4.0 官方文件增量
+
+- 事件欄位：群/C2C 訊息補充 `member_nickname`、`avatar`、`union_openid`、`union_group_openid`、`member_role`（映射標準 `role`）。
+- 結構化卡片/引用接收：`ark_data` → `qqbot_ark` 段（含 `ark_type=picture`）；`msg_elements` → `qqbot_quote` 段。
+- 圖文卡片發送：`Send.Card(title, description, url, pic_url)`（`msg_type=8`）。
+- 用戶資訊：標準 `get_user_info(user_id)`（GET /v2/users/{openid}/info）。
+- 素材管理：`Api.media_prepare/complete/list/delete`、`Api.upload_markdown_image()`。
+- 分享連結：`Api.generate_url_link(callback_data)`。
+- 發送參數：Markdown `force_verify_image_resource`；單聊 `Send.Wakeup()`（`is_wakeup`）。
 
 ## 配置說明
 
@@ -238,7 +248,7 @@ result = await qqbot.Api.get_version()  # {"impl": "ErisPulse-QQBotAdapter", "on
 result = await qqbot.Api.Using("account2").get_self_info()
 ```
 
-支持的標準動作：`get_self_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented`（含階段方法）。不支持的動作返回 `retcode=10002`（如 `get_friend_list`，QQ官方無對應接口）。
+支持的標準動作：`get_self_info` / `get_user_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented`（含階段方法）。不支持的動作返回 `retcode=10002`（如 `get_friend_list`，QQ官方無對應接口）。
 
 ### 標準文件動作
 

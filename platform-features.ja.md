@@ -8,7 +8,7 @@ QQBotAdapter は QQ 公式ボット（QQ OpenAPI）プロトコル上に構築�
 
 ## ドキュメント情報
 
-- 対応モジュールバージョン: 5.3.12
+- 対応モジュールバージョン: 5.4.0
 - メンテナー: ErisPulse
 - 最終更新: 2026-12-14
 
@@ -21,6 +21,16 @@ QQBotAdapter は QQ 公式ボット（QQ OpenAPI）プロトコル上に構築�
 - API ルート：`https://api.bot.qq.com`（v5 以降の公式統一ドメイン、sandbox 廃止）
 - OneBot12 互換：メッセージ送受信・イベント・**標準 Api アクション**・**リクエスト操作**を完全カバー
 - マルチアカウント：対応；`accounts` 配下の任意アカウントが並行（websocket/webhook モード混在可）
+
+## v5.4.0 公式ドキュメント同期
+
+- イベントフィールド：グループ/C2C メッセージに `member_nickname`、`avatar`、`union_openid`、`union_group_openid`、`member_role`（標準 `role` にマッピング）を追加。
+- 構造化カード/引用受信：`ark_data` → `qqbot_ark` セグメント（`ark_type=picture` を含む）；`msg_elements` → `qqbot_quote` セグメント。
+- リッチメディアカード送信：`Send.Card(title, description, url, pic_url)`（`msg_type=8`）。
+- ユーザー情報：標準 `get_user_info(user_id)`（GET /v2/users/{openid}/info）。
+- 素材管理：`Api.media_prepare/complete/list/delete`、`Api.upload_markdown_image()`。
+- 共有リンク：`Api.generate_url_link(callback_data)`。
+- 送信オプション：Markdown `force_verify_image_resource`；C2C `Send.Wakeup()`（`is_wakeup`）。
 
 ## 設定説明
 
@@ -238,7 +248,7 @@ result = await qqbot.Api.get_version()  # {"impl": "ErisPulse-QQBotAdapter", "on
 result = await qqbot.Api.Using("account2").get_self_info()
 ```
 
-対応標準アクション：`get_self_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented`（段階メソッド含む）。非対応アクションは `retcode=10002`（例 `get_friend_list`、QQ 公式に対応エンドポイントなし）。
+対応標準アクション：`get_self_info` / `get_user_info` / `get_group_info` / `get_group_member_info` / `get_group_member_list` / `get_guild_info` / `get_guild_list` / `get_guild_member_info` / `get_guild_member_list` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `leave_channel` / `delete_message` / `get_status` / `get_version` / `get_supported_actions` / `upload_file` / `upload_file_fragmented`（段階メソッド含む）。非対応アクションは `retcode=10002`（例 `get_friend_list`、QQ 公式に対応エンドポイントなし）。
 
 ### 標準ファイルアクション
 

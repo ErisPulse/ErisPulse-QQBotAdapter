@@ -7,6 +7,26 @@
 
 ---
 
+## [5.4.0] - 2026-12-14
+
+### 新增
+
+- 事件字段：群/C2C 消息补充 `member_nickname`、`avatar`、`union_openid`、`union_group_openid`、`member_role`（角色映射为 OneBot12 `role`）；群@ `mentions` 补充群昵称/角色/范围。
+- 结构化卡片与引用消息接收：`ark_data` → `qqbot_ark` 段（新增 `ark_type=picture`），`msg_elements` → `qqbot_quote` 段。
+- 图文卡片发送：新增 `Send.Card(title, description, url, pic_url)`（`msg_type=8`，本地校验 1-50/1-200/https≤1024）。
+- 用户信息：新增标准 `get_user_info(user_id)`（GET /v2/users/{openid}/info）与 `Api` 归一化字段。
+- 素材管理：`Api.media_prepare/complete/list/delete` 与 `Api.upload_markdown_image()`（生成 `qqbot-media://` Markdown 引用）。
+- 分享链接：`Api.generate_url_link(callback_data)`。
+- 发送参数：Markdown `force_verify_image_resource`；单聊互动召回 `Send.Wakeup()`（`is_wakeup`，与 msg_id/event_id 互斥）。
+
+### 变更
+
+- `get_group_info` 补充 `qqbot_union_group_openid`。
+
+### 修复
+
+- 群/C2C 消息 `user_nickname` 不再恒为空，优先使用群昵称/用户名；群消息补齐标准 `role`。
+
 ## [5.3.12] - 2026-12-14
 
 ### 修复

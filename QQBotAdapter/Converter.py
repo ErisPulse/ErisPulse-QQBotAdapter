@@ -138,17 +138,28 @@ class QQBotConverter(BaseConverter):
 
         if raw_type == "C2C_MESSAGE_CREATE":
             base_event["user_id"] = str(author.get("user_openid", ""))
-            base_event["user_nickname"] = ""
+            base_event["user_nickname"] = author.get("username") or author.get("nick") or ""
+            base_event["user_avatar"] = author.get("avatar", "")
             base_event["message_id"] = raw_event.get("id", "")
             base_event["qqbot_openid"] = author.get("user_openid", "")
+            base_event["qqbot_union_openid"] = author.get("union_openid", "")
             base_event["qqbot_event_id"] = raw_event.get("id", "")
         elif raw_type in ("GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE"):
             base_event["user_id"] = str(author.get("member_openid", ""))
-            base_event["user_nickname"] = ""
+            base_event["user_nickname"] = (
+                author.get("member_nickname") or author.get("username")
+                or author.get("nick") or ""
+            )
+            base_event["user_avatar"] = author.get("avatar", "")
+            base_event["role"] = self._map_group_role(author.get("member_role", ""))
             base_event["group_id"] = raw_event.get("group_openid", "")
             base_event["message_id"] = raw_event.get("id", "")
             base_event["qqbot_group_openid"] = raw_event.get("group_openid", "")
+            base_event["qqbot_union_group_openid"] = raw_event.get("union_group_openid", "")
             base_event["qqbot_member_openid"] = author.get("member_openid", "")
+            base_event["qqbot_member_nickname"] = author.get("member_nickname", "")
+            base_event["qqbot_member_role"] = author.get("member_role", "")
+            base_event["qqbot_union_openid"] = author.get("union_openid", "")
             base_event["qqbot_event_id"] = raw_event.get("id", "")
             base_event["qqbot_is_at_message"] = raw_type == "GROUP_AT_MESSAGE_CREATE"
         elif raw_type in ("AT_MESSAGE_CREATE", "MESSAGE_CREATE"):
@@ -169,13 +180,20 @@ class QQBotConverter(BaseConverter):
         message_segments = self._parse_content(raw_event, raw_type)
 
         for mention in raw_event.get("mentions", []):
-            message_segments.append({
-                "type": "mention",
-                "data": {
-                    "user_id": str(mention.get("id", "")),
-                    "user_name": mention.get("nick", mention.get("username", "")),
-                },
-            })
+            mention_data = {
+                "user_id": str(mention.get("id") or mention.get("member_openid") or ""),
+                "user_name": (
+                    mention.get("username") or mention.get("member_nickname")
+                    or mention.get("nick") or ""
+                ),
+            }
+            if mention.get("member_nickname"):
+                mention_data["qqbot_member_nickname"] = mention.get("member_nickname")
+            if mention.get("is_you") is not None:
+                mention_data["qqbot_is_you"] = bool(mention.get("is_you"))
+            if mention.get("scope"):
+                mention_data["qqbot_scope"] = mention.get("scope")
+            message_segments.append({"type": "mention", "data": mention_data})
 
         # 名称匹配归一化（群消息）：mentions 数组中昵称与机器人自身名（/users/@me username）
         # 一致时，认定为@机器人：归一化 mention 段为 bot_id 并学习该群 openid。
@@ -231,6 +249,26 @@ class QQBotConverter(BaseConverter):
 
         for attachment in raw_event.get("attachments", []) or []:
             message_segments.append(self._attachment_to_segment(attachment))
+
+        ark_data = raw_event.get("ark_data")
+        if isinstance(ark_data, dict) and ark_data:
+            message_segments.append(
+                {
+                    "type": "qqbot_ark",
+                    "data": {
+                        "ark_type": ark_data.get("ark_type", ""),
+                        "ark_name": ark_data.get("ark_name", ""),
+                        "prompt": ark_data.get("prompt", ""),
+                        "fields": ark_data.get("fields", {}) or {},
+                    },
+                }
+            )
+
+        msg_elements = raw_event.get("msg_elements")
+        if isinstance(msg_elements, list) and msg_elements:
+            message_segments.append(
+                {"type": "qqbot_quote", "data": {"elements": msg_elements}}
+            )
 
         base_event["message"] = message_segments
         base_event["alt_message"] = self._generate_alt_message(message_segments)
@@ -401,6 +439,8 @@ class QQBotConverter(BaseConverter):
             base_event["qqbot_invited_by"] = raw_event.get("invited_by", "")
             base_event["qqbot_verify_method"] = verify_info.get("method", "")
             base_event["qqbot_verify_qa"] = verify_info.get("review_qa_list", [])
+            if raw_event.get("union_group_openid"):
+                base_event["qqbot_union_group_openid"] = raw_event.get("union_group_openid")
         return base_event
 
     # ==================== 通知事件 ====================
@@ -511,6 +551,10 @@ class QQBotConverter(BaseConverter):
         # 通知事件的 group_id 承载 guild 标识；补独立 guild_id，group_id 别名保留
         if "group_id" in base_event and "guild_id" not in base_event:
             base_event["guild_id"] = base_event["group_id"]
+        if raw_event.get("union_group_openid"):
+            base_event["qqbot_union_group_openid"] = raw_event.get("union_group_openid")
+        if raw_event.get("union_openid") and not base_event.get("qqbot_union_openid"):
+            base_event["qqbot_union_openid"] = raw_event.get("union_openid")
 
         return base_event
 
@@ -575,4 +619,15 @@ class QQBotConverter(BaseConverter):
                 parts.append("[回复]")
             elif seg_type == "face":
                 parts.append(f"[表情:{data.get('id', '')}]")
+            elif seg_type == "qqbot_ark":
+                parts.append(f"[卡片:{data.get('ark_name') or data.get('ark_type') or ''}]")
+            elif seg_type == "qqbot_quote":
+                parts.append("[引用消息]")
         return " ".join(parts).strip()
+
+    @staticmethod
+    def _map_group_role(member_role: str) -> str:
+        """官方 member_role（owner/admin/member）→ OneBot12 role"""
+        return {"owner": "owner", "admin": "admin", "member": "member"}.get(
+            member_role, "member"
+        )
