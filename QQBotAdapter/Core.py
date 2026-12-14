@@ -110,7 +110,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.3.11"
+__version__ = "5.3.12"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -1270,12 +1270,26 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
                 self.bot_id = rt.bot_id
             if not self._bot_name:
                 self._bot_name = rt.user_name
-            if hasattr(rt.config, "bot_id"):
+            if hasattr(self, "update_bot_id"):
                 try:
-                    rt.config.bot_id = rt.bot_id
+                    # 写入运行期注册表并持久化 accounts.<name>.bot_id，供 Using(bot_id) 解析
+                    self.update_bot_id(rt.name, rt.bot_id)
                 except Exception as e:
-                    # 配置对象只读时跳过 bot_id 写回（软降级，不影响运行态）
-                    self.logger.debug(f"账户 {rt.name} bot_id 写回配置失败(忽略): {e}")
+                    self.logger.debug(f"账户 {rt.name} update_bot_id 失败(忽略): {e}")
+            else:
+                # 旧核心无 update_bot_id：同步账户快照，供 cfg.bot_id 解析链命中
+                account = (self._accounts_data or {}).get(rt.name)
+                if account is not None and hasattr(account, "bot_id"):
+                    try:
+                        account.bot_id = rt.bot_id
+                    except Exception as e:
+                        self.logger.debug(f"账户 {rt.name} 快照 bot_id 同步失败(忽略): {e}")
+                if hasattr(rt.config, "bot_id"):
+                    try:
+                        rt.config.bot_id = rt.bot_id
+                    except Exception as e:
+                        # 配置对象只读时跳过 bot_id 写回（软降级，不影响运行态）
+                        self.logger.debug(f"账户 {rt.name} bot_id 写回配置失败(忽略): {e}")
             self.logger.info(f"账户 {rt.name} 机器人信息: {rt.bot_id} ({rt.user_name})")
 
     async def _run_ws_account(self, name: str, rt: _AccountRuntime):
