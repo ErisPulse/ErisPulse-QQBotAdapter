@@ -188,3 +188,53 @@ async def test_url_fallback_over_threshold_use_chunked(monkeypatch):
     await a._upload_media("https://stub.invalid/a.png", "group", "g1", 1)
 
     assert paths == ["/v2/groups/g1/files", "/v2/groups/g1/upload_prepare"]
+
+@pytest.mark.asyncio
+async def test_heartbeat_starts_only_after_ready():
+    """READY 后才启动心跳（提前发送会因网关未鉴权无 ACK 而误判半开）"""
+    adapter = SimpleNamespace(logger=_NullLogger(), bot_id="")
+
+    async def _on_account_ready(rt):
+        pass
+
+    adapter._on_account_ready = _on_account_ready
+    rt = SimpleNamespace(bot_id="", user_name="")
+    client = QQBotWebSocket(adapter, "main", rt)
+    client.ws = _FakeWS()
+    client._connected = True
+    client.heartbeat_interval = 10
+
+    await client._handle_message(
+        {
+            "op": 0,
+            "s": 1,
+            "t": "READY",
+            "d": {"session_id": "sid", "user": {"id": "bot-1", "username": "bot"}},
+        }
+    )
+    assert client.heartbeat_task is not None
+    client._connected = False
+    client.heartbeat_task.cancel()
+    try:
+        await client.heartbeat_task
+    except asyncio.CancelledError:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_starts_after_resumed():
+    adapter = SimpleNamespace(logger=_NullLogger(), bot_id="")
+    rt = SimpleNamespace(bot_id="b1")
+    client = QQBotWebSocket(adapter, "main", rt)
+    client.ws = _FakeWS()
+    client._connected = True
+    client.heartbeat_interval = 10
+
+    await client._handle_message({"op": 0, "s": 2, "t": "RESUMED", "d": ""})
+    assert client.heartbeat_task is not None
+    client._connected = False
+    client.heartbeat_task.cancel()
+    try:
+        await client.heartbeat_task
+    except asyncio.CancelledError:
+        pass

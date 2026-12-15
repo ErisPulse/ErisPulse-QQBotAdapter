@@ -121,8 +121,14 @@ class QQBotWebSocket:
             await self._identify()
 
         self._connected = True
-        self.heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         return True
+
+    def _start_heartbeat(self):
+        """在 READY/RESUMED 后启动周期心跳（鉴权成功后网关才响应 op11 ACK）"""
+        if self.heartbeat_task is not None and not self.heartbeat_task.done():
+            return
+        self._heartbeat_ack_pending = False
+        self.heartbeat_task = asyncio.create_task(self._heartbeat_loop())
 
     async def _identify(self):
         token = await self.adapter._ensure_token(self.rt)
@@ -244,11 +250,13 @@ class QQBotWebSocket:
                 self._reconnect_count = 0
                 self.adapter.logger.info(f"账户 {self.name} QQBot 就绪, bot_id: {self.rt.bot_id}")
                 await self.adapter._on_account_ready(self.rt)
+                self._start_heartbeat()
                 if self.meta_heartbeat_task is None or self.meta_heartbeat_task.done():
                     self.meta_heartbeat_task = asyncio.create_task(self._meta_heartbeat_loop())
             elif t == "RESUMED":
                 self._reconnect_count = 0
                 self.adapter.logger.info(f"账户 {self.name} 会话已恢复")
+                self._start_heartbeat()
             elif d is not None:
                 await self.adapter._dispatch_event(d, t or "", self.name)
 
@@ -323,6 +331,7 @@ class QQBotWebSocket:
 
     async def _close_ws(self):
         self._connected = False
+        self._heartbeat_ack_pending = False
         if self.ws is not None:
             try:
                 if not self.ws.closed:
