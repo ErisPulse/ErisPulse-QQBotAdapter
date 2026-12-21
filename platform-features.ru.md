@@ -8,9 +8,9 @@ QQBotAdapter построен на протоколе официального �
 
 ## Информация о документе
 
-- Версия модуля: 5.4.1
+- Версия модуля: 5.5.0
 - Сопровождающий: ErisPulse
-- Обновлено: 2026-12-13
+- Обновлено: 2026-12-21
 
 ## Общие сведения
 
@@ -21,6 +21,16 @@ QQBotAdapter построен на протоколе официального �
 - Корень API: `https://api.bot.qq.com` (единый официальный домен с v5; sandbox упразднён)
 - Совместимость с OneBot12: полное покрытие отправки/получения сообщений, событий, **стандартных Api-действий** и **операций запросов**
 - Несколько аккаунтов: поддерживается; любые аккаунты в `accounts` работают параллельно (режимы websocket/webhook можно смешивать)
+
+## Синхронизация с официальной документацией v5.5.0
+
+- Автоподсказки (`suggest_prompt`): текстовые/Markdown сообщения личного чата и потоковые сообщения (не более 3 подсказок, каждая ≤20 китайских символов, не пустая): `Send.To("user", uid).Suggest([...]).Text(...)`, `Markdown(..., suggest_prompt=[...])`, `Stream(..., suggest_prompt=[...])`, `stream_message(..., suggest_prompt=[...])`.
+- Обработка ошибок и повторов: ошибка определяется по `err_code` (совместимо со старым `code`); автоматически повторяются только `50000000~59999999` (внутренние ошибки сервера) и `40011027` (обновление токена и повтор), с экспоненциальной задержкой, джиттером и лимитом попыток; остальные ошибки не повторяются, исходный ответ сохраняется в `qqbot_raw`.
+- Новые групповые события: `GROUP_BOT_PROACTIVE_MSG_CHANGE`, `GROUP_BOT_RECV_SCOPE_CHANGE`, `GROUP_BOT_PERMISSION_CHANGE`, `GROUP_MEMBER_ROLE_CHANGE` (intent 25) → detail_type `qqbot_group_proactive_msg_change`, `qqbot_group_recv_scope_change`, `qqbot_group_bot_permission_change`, `qqbot_group_member_role_change`; `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` упразднены и объединены в `GROUP_BOT_RECV_SCOPE_CHANGE` (старый маппинг сохранён); пассивный ответ по `event_id` группового сообщения поддерживает `GROUP_BOT_RECV_SCOPE_CHANGE`.
+- Список объявлений группы: `get_group_announces(group_openid, cursor="", limit=10)` (GET /v2/groups/{group_openid}/announces, курсорная пагинация, объявления и правила вступления).
+- Поля группы: `Api.get_group_info` дополнен `qqbot_owner_openid` / `qqbot_owner_union_openid`; `get_group_bot_state` передаёт `admin_permissions` без изменений.
+- Упразднено: эндпоинт `create_announce` для объявлений канала отключён (сигнатура сохранена, при вызове пишется warning).
+- Личный ответ на групповое сообщение: `Send.To("user", sender_openid).Reply(group_msg_id)` передаёт групповой `msg_id` (нужна дружба, общий лимит с групповым ответом).
 
 ## Синхронизация с официальной документацией v5.4.0
 
@@ -103,6 +113,12 @@ intents = '["GUILDS", "GUILD_MESSAGES", "DIRECT_MESSAGE", "GROUP_AND_C2C_EVENT",
 | 34001 | Запрос не существует или истёк (Request DSL) |
 | 34003 | В контексте запроса нет параметров маршрутизации (Request DSL) |
 | 34100 | Бизнес-ошибка платформы (исходный ответ и официальный code в `qqbot_raw`) |
+
+### Обработка ошибок и стратегия повторов (5.5.0)
+
+- Ошибка определяется по `err_code` (совместимо со старым `code`); ошибки нормализуются в `retcode=34100`, исходный ответ сохраняется в `qqbot_raw`.
+- Автоповтор только для `50000000~59999999` (внутренние ошибки сервера: экспоненциальная задержка от 1s, максимум 8s, джиттер ≤0.5s, не более 2 повторов через `API_RETRY_TIMES`) и `40011027` (недействительный/истёкший AccessToken: обновление токена и повтор, засчитывается в лимит).
+- Остальные ошибки не повторяются; при повторе используется то же тело запроса, чтобы сохранить идемпотентность `msg_id`+`msg_seq`.
 
 ### Именование событий уведомлений (5.3.x)
 
@@ -305,7 +321,7 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 `add_guild_member_role` / `remove_guild_member_role`, `kick_guild_member`
 
 ### Права / объявления / реакции
-`get_channel_role_permissions`, `update_channel_role_permissions`, `get_channel_member_permissions` (extension action `qqbot.get_channel_member_permissions`), `update_channel_member_permissions`, `create_announce`, 
+`get_channel_role_permissions`, `update_channel_role_permissions`, `get_channel_member_permissions` (extension action `qqbot.get_channel_member_permissions`), `update_channel_member_permissions`, `create_announce` (упразднено, сохранено для совместимости),
 `add_reaction`, `delete_reaction`, `get_reaction_users`
 
 ### Расписания / треды / аудио
@@ -316,7 +332,8 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 ### Управление группой (v2, **некоторые эндпоинты только для ботов из белого списка**)
 ```python
 await qqbot.get_group_info_raw(group_openid)          # Информация о группе
-await qqbot.get_group_bot_state(group_openid)         # Состояние бота в группе
+await qqbot.get_group_bot_state(group_openid)         # Состояние бота в группе (вкл. admin_permissions)
+await qqbot.get_group_announces(group_openid)         # Объявления группы (курсорная пагинация, вкл. правила вступления)
 await qqbot.get_group_members(group_openid)           # Список участников (с next_cursor)
 await qqbot.get_group_member(group_openid, member_openid)
 await qqbot.batch_remove_group_members(group_openid, [member_openid], add_to_blacklist=False)

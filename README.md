@@ -44,12 +44,16 @@ QQBotAdapter is a QQ official bot protocol adapter built on the [ErisPulse](http
 | FRIEND_DEL | friend_del |
 | GROUP_ADD_ROBOT | group_add |
 | GROUP_DEL_ROBOT | group_del |
-| GROUP_MSG_REJECT | group_block |
-| GROUP_MSG_RECEIVE | group_allow |
+| GROUP_MSG_REJECT | group_block (offline, merged into GROUP_BOT_RECV_SCOPE_CHANGE) |
+| GROUP_MSG_RECEIVE | group_allow (offline, merged into GROUP_BOT_RECV_SCOPE_CHANGE) |
+| GROUP_BOT_RECV_SCOPE_CHANGE | qqbot_group_recv_scope_change (new in v5.5.0) |
+| GROUP_BOT_PROACTIVE_MSG_CHANGE | qqbot_group_proactive_msg_change (new in v5.5.0) |
+| GROUP_BOT_PERMISSION_CHANGE | qqbot_group_bot_permission_change (new in v5.5.0) |
 | C2C_MSG_REJECT | private_block |
 | C2C_MSG_RECEIVE | private_allow |
 | GROUP_MEMBER_ADD | group_member_add (new in v5) |
 | GROUP_MEMBER_REMOVE | group_member_remove (new in v5) |
+| GROUP_MEMBER_ROLE_CHANGE | qqbot_group_member_role_change (new in v5.5.0) |
 | GROUP_JOIN_REQUEST | group_join_request (new in v5, request event) |
 | GUILD_MEMBER_ADD | guild_member_add |
 | GUILD_MEMBER_UPDATE | guild_member_update |
@@ -70,7 +74,11 @@ This only applies when using `sdk.adapter.qqbot.on()`; you can equally use stand
 | Request event (group join) | group | **type=request**, carries request_id, supports approval |
 | Friend add/delete | friend_add / friend_del | User adds/removes the bot as friend |
 | Group increase/decrease | group_increase / group_decrease | Group adds/removes the bot |
-| Group message block/allow | group_block / group_allow | Group rejects/allows bot messages |
+| Group message block/allow | group_block / group_allow | Group rejects/allows bot messages (offline; see qqbot_group_recv_scope_change) |
+| Group bot proactive-message toggle | qqbot_group_proactive_msg_change | Owner/admin toggles proactive messages for the bot (new in v5.5.0) |
+| Group bot receive-scope change | qqbot_group_recv_scope_change | Replaces group_block / group_allow (new in v5.5.0) |
+| Group bot admin-permission change | qqbot_group_bot_permission_change | Permission items change (new in v5.5.0) |
+| Group member role change | qqbot_group_member_role_change | Member promoted/demoted etc. (new in v5.5.0) |
 | Private block/allow | private_block / private_allow | User rejects/allows bot private chat |
 | Group member increase/decrease | group_member_increase / group_member_decrease | **Group** member changes (new in v5) |
 | Channel member increase/update/decrease | guild_member_increase / guild_member_update / guild_member_decrease | **Channel** member changes |

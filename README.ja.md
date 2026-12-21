@@ -44,12 +44,16 @@ QQBotAdapter は [ErisPulse](https://github.com/ErisPulse/ErisPulse/) アーキ�
 | FRIEND_DEL | friend_del |
 | GROUP_ADD_ROBOT | group_add |
 | GROUP_DEL_ROBOT | group_del |
-| GROUP_MSG_REJECT | group_block |
-| GROUP_MSG_RECEIVE | group_allow |
+| GROUP_MSG_REJECT | group_block（廃止、GROUP_BOT_RECV_SCOPE_CHANGE に統合） |
+| GROUP_MSG_RECEIVE | group_allow（廃止、GROUP_BOT_RECV_SCOPE_CHANGE に統合） |
+| GROUP_BOT_RECV_SCOPE_CHANGE | qqbot_group_recv_scope_change（v5.5.0 新規） |
+| GROUP_BOT_PROACTIVE_MSG_CHANGE | qqbot_group_proactive_msg_change（v5.5.0 新規） |
+| GROUP_BOT_PERMISSION_CHANGE | qqbot_group_bot_permission_change（v5.5.0 新規） |
 | C2C_MSG_REJECT | private_block |
 | C2C_MSG_RECEIVE | private_allow |
 | GROUP_MEMBER_ADD | group_member_add（v5 新規） |
 | GROUP_MEMBER_REMOVE | group_member_remove（v5 新規） |
+| GROUP_MEMBER_ROLE_CHANGE | qqbot_group_member_role_change（v5.5.0 新規） |
 | GROUP_JOIN_REQUEST | group_join_request（v5 新規、request イベント） |
 | GUILD_MEMBER_ADD | guild_member_add |
 | GUILD_MEMBER_UPDATE | guild_member_update |
@@ -70,7 +74,11 @@ QQBotAdapter は [ErisPulse](https://github.com/ErisPulse/ErisPulse/) アーキ�
 | リクエストイベント（入群申請） | group | **type=request**、request_id を含み承認に対応 |
 | 友達追加/削除 | friend_add / friend_del | ユーザーがボットを友達に追加/削除 |
 | グループ増減 | group_increase / group_decrease | グループがボットを追加/削除 |
-| グループメッセージ拒否/許可 | group_block / group_allow | グループがボットメッセージを拒否/許可 |
+| グループメッセージ拒否/許可 | group_block / group_allow | グループがボットメッセージを拒否/許可（廃止、qqbot_group_recv_scope_change 参照） |
+| グループボット能動メッセージ切替 | qqbot_group_proactive_msg_change | グループ主/管理者が能動メッセージを切替（v5.5.0 新規） |
+| グループボット受信範囲変更 | qqbot_group_recv_scope_change | group_block / group_allow を置換（v5.5.0 新規） |
+| グループボット管理者権限変更 | qqbot_group_bot_permission_change | 権限項目の変更（v5.5.0 新規） |
+| グループメンバー役割変更 | qqbot_group_member_role_change | メンバーの管理者就任/解除など（v5.5.0 新規） |
 | プライベート拒否/許可 | private_block / private_allow | ユーザーがボットのプライベートチャットを拒否/許可 |
 | グループメンバー増減 | group_member_increase / group_member_decrease | **グループ**メンバー変更（v5 新規） |
 | チャンネルメンバー増加/更新/減少 | guild_member_increase / guild_member_update / guild_member_decrease | **チャンネル**メンバー変更 |

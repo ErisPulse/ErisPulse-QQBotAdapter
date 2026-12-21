@@ -8,9 +8,9 @@ QQBotAdapter is built on the QQ official bot (QQ OpenAPI) protocol. It integrate
 
 ## Document Info
 
-- Module version: 5.4.1
+- Module version: 5.5.0
 - Maintainer: ErisPulse
-- Last updated: 2026-12-15
+- Last updated: 2026-12-21
 
 ## Overview
 
@@ -21,6 +21,16 @@ QQBotAdapter is built on the QQ official bot (QQ OpenAPI) protocol. It integrate
 - API root: `https://api.bot.qq.com` (official unified domain since v5; sandbox deprecated)
 - OneBot12 compatibility: full coverage of message send/receive, events, **standard Api actions** and **request operations**
 - Multi-account: supported; any accounts under `accounts` run in parallel (websocket/webhook modes can be mixed)
+
+## v5.5.0 Documentation Sync
+
+- Auto suggestions (`suggest_prompt`): C2C text/Markdown and streaming messages support suggestions (max 3 items, each ≤20 Chinese chars, non-empty): `Send.To("user", uid).Suggest([...]).Text(...)`, `Markdown(..., suggest_prompt=[...])`, `Stream(..., suggest_prompt=[...])`, `stream_message(..., suggest_prompt=[...])`.
+- Error handling and retry: failures are detected via `err_code` (legacy `code` compatible); only `50000000~59999999` server errors and `40011027` (refresh token, then retry) are retried automatically — exponential backoff with jitter and a retry cap; other errors are never retried and the raw payload stays in `qqbot_raw`.
+- New group events: `GROUP_BOT_PROACTIVE_MSG_CHANGE`, `GROUP_BOT_RECV_SCOPE_CHANGE`, `GROUP_BOT_PERMISSION_CHANGE`, `GROUP_MEMBER_ROLE_CHANGE` (intent 25) → notice detail_types `qqbot_group_proactive_msg_change`, `qqbot_group_recv_scope_change`, `qqbot_group_bot_permission_change`, `qqbot_group_member_role_change`; `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` are offline and merged into `GROUP_BOT_RECV_SCOPE_CHANGE` (legacy mapping kept); group message `event_id` passive reply supports `GROUP_BOT_RECV_SCOPE_CHANGE`.
+- Group announcements: `get_group_announces(group_openid, cursor="", limit=10)` (GET /v2/groups/{group_openid}/announces, cursor pagination, announcements + join notice).
+- Group fields: `Api.get_group_info` adds `qqbot_owner_openid` / `qqbot_owner_union_openid`; `get_group_bot_state` passes `admin_permissions` through unchanged.
+- Offline: channel announce `create_announce` endpoint is offline (signature kept, warning logged on call).
+- Group message private reply: `Send.To("user", sender_openid).Reply(group_msg_id)` forwards the group `msg_id` (friendship required, shares the group reply quota).
 
 ## v5.4.0 Documentation Sync
 
@@ -103,6 +113,12 @@ This section describes how the adapter aligns with the ErisPulse standardization
 | 34001 | Request nonexistent or expired (Request DSL) |
 | 34003 | Request context missing routing parameters (Request DSL) |
 | 34100 | Platform business error (original response and official code kept in `qqbot_raw`) |
+
+### Error handling and retry strategy (5.5.0)
+
+- Failures are detected via `err_code` (legacy `code` compatible); errors normalize to `retcode=34100` with the raw payload preserved in `qqbot_raw`.
+- Auto-retry only: `50000000~59999999` server internal errors (exponential backoff from 1s, capped at 8s, jitter ≤0.5s, max 2 retries via `API_RETRY_TIMES`); `40011027` invalid/expired AccessToken refreshes the token and retries (counts toward the retry cap).
+- All other errors are not retried; retries reuse the same request body so `msg_id`+`msg_seq` idempotency is preserved.
 
 ### Notice event naming (5.3.x)
 
@@ -305,7 +321,7 @@ The adapter exposes the full QQ official API (the first parameter is usually the
 `add_guild_member_role` / `remove_guild_member_role`, `kick_guild_member`
 
 ### Permissions / announcements / reactions
-`get_channel_role_permissions`, `update_channel_role_permissions`, `get_channel_member_permissions` (extension action `qqbot.get_channel_member_permissions`), `update_channel_member_permissions`, `create_announce`, 
+`get_channel_role_permissions`, `update_channel_role_permissions`, `get_channel_member_permissions` (extension action `qqbot.get_channel_member_permissions`), `update_channel_member_permissions`, `create_announce` (offline, kept for compatibility),
 `add_reaction`, `delete_reaction`, `get_reaction_users`
 
 ### Schedules / threads / audio
@@ -316,7 +332,8 @@ The adapter exposes the full QQ official API (the first parameter is usually the
 ### Group management (v2, **some endpoints open only to whitelisted bots**)
 ```python
 await qqbot.get_group_info_raw(group_openid)          # Group info
-await qqbot.get_group_bot_state(group_openid)         # Bot state in group
+await qqbot.get_group_bot_state(group_openid)         # Bot state in group (incl. admin_permissions)
+await qqbot.get_group_announces(group_openid)         # Group announcements (cursor paginated, incl. join notice)
 await qqbot.get_group_members(group_openid)           # Member list (with next_cursor)
 await qqbot.get_group_member(group_openid, member_openid)
 await qqbot.batch_remove_group_members(group_openid, [member_openid], add_to_blacklist=False)

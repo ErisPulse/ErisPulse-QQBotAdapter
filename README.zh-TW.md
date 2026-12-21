@@ -44,12 +44,16 @@ QQBotAdapter 是基於 [ErisPulse](https://github.com/ErisPulse/ErisPulse/) 架�
 | FRIEND_DEL | friend_del |
 | GROUP_ADD_ROBOT | group_add |
 | GROUP_DEL_ROBOT | group_del |
-| GROUP_MSG_REJECT | group_block |
-| GROUP_MSG_RECEIVE | group_allow |
+| GROUP_MSG_REJECT | group_block（已下線，合併至 GROUP_BOT_RECV_SCOPE_CHANGE） |
+| GROUP_MSG_RECEIVE | group_allow（已下線，合併至 GROUP_BOT_RECV_SCOPE_CHANGE） |
+| GROUP_BOT_RECV_SCOPE_CHANGE | qqbot_group_recv_scope_change（v5.5.0新增） |
+| GROUP_BOT_PROACTIVE_MSG_CHANGE | qqbot_group_proactive_msg_change（v5.5.0新增） |
+| GROUP_BOT_PERMISSION_CHANGE | qqbot_group_bot_permission_change（v5.5.0新增） |
 | C2C_MSG_REJECT | private_block |
 | C2C_MSG_RECEIVE | private_allow |
 | GROUP_MEMBER_ADD | group_member_add（v5新增） |
 | GROUP_MEMBER_REMOVE | group_member_remove（v5新增） |
+| GROUP_MEMBER_ROLE_CHANGE | qqbot_group_member_role_change（v5.5.0新增） |
 | GROUP_JOIN_REQUEST | group_join_request（v5新增，request事件） |
 | GUILD_MEMBER_ADD | guild_member_add |
 | GUILD_MEMBER_UPDATE | guild_member_update |
@@ -70,7 +74,11 @@ QQBotAdapter 是基於 [ErisPulse](https://github.com/ErisPulse/ErisPulse/) 架�
 | 請求事件（入群申請） | group | **type=request**，含 request_id，支持審批 |
 | 好友增加/刪除 | friend_add / friend_del | 用戶添加/刪除機器人好友 |
 | 群增加/減少 | group_increase / group_decrease | 群添加/移除機器人 |
-| 群訊息屏蔽/允許 | group_block / group_allow | 群拒絕/允許機器人訊息 |
+| 群訊息屏蔽/允許 | group_block / group_allow | 群拒絕/允許機器人訊息（已下線，見 qqbot_group_recv_scope_change） |
+| 群機器人主動訊息開關變更 | qqbot_group_proactive_msg_change | 群主/管理員開關機器人主動訊息（v5.5.0新增） |
+| 群機器人接收範圍變更 | qqbot_group_recv_scope_change | 取代 group_block / group_allow（v5.5.0新增） |
+| 群機器人管理員權限變更 | qqbot_group_bot_permission_change | 管理員權限項變更（v5.5.0新增） |
+| 群成員角色變更 | qqbot_group_member_role_change | 成員被設為/取消管理員等（v5.5.0新增） |
 | 私聊屏蔽/允許 | private_block / private_allow | 用戶拒絕/允許機器人私聊 |
 | 群成員增加/減少 | group_member_increase / group_member_decrease | **群**成員變更（v5新增） |
 | 頻道成員增加/更新/減少 | guild_member_increase / guild_member_update / guild_member_decrease | **頻道**成員變更 |

@@ -110,7 +110,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.4.1"
+__version__ = "5.5.0"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -120,6 +120,19 @@ DEFAULT_ACCESS_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken"
 FALLBACK_GATEWAY_URL = "wss://api.sgroup.qq.com/websocket/"
 TOKEN_REFRESH_BUFFER = 45  # 提前45秒刷新 token
 TOKEN_RETRY_TIMES = 3
+TOKEN_RETRY_BASE_DELAY = 0.5  # 获取 token 失败重试的指数退避基数（秒）
+TOKEN_RETRY_MAX_DELAY = 4.0
+
+# 官方错误处理与重试策略（API 调用指南 20261218）：仅以下错误可重试
+API_RETRY_TIMES = 2  # 可重试错误的最大重试次数（不含首次请求）
+API_RETRY_BASE_DELAY = 1.0  # 指数退避基数（秒）
+API_RETRY_MAX_DELAY = 8.0
+API_RETRY_JITTER = 0.5  # 随机抖动上限（秒）
+TOKEN_INVALID_ERR_CODE = 40011027  # AccessToken 无效或过期，刷新凭证后重试
+API_RETRYABLE_ERR_RANGES = ((50000000, 59999999),)  # 服务端内部错误区间
+
+SUGGEST_PROMPT_MAX_ITEMS = 3
+SUGGEST_PROMPT_MAX_CHARS = 20
 
 CHUNK_THRESHOLD = 5 * 1024 * 1024  # 超过5MB走分片上传
 REGISTRY_MAX = 512
@@ -187,6 +200,32 @@ def _normalize_qqbot_keyboard(keyboard):
         return {"content": {"rows": rows}}
     except (TypeError, AttributeError):
         return keyboard
+
+
+def _normalize_suggest_prompt(value: Any) -> Tuple[Optional[List[Dict[str, str]]], Optional[str]]:
+    """校验并归一化自动建议（suggest_prompt）
+
+    :param value: 建议列表，元素为字符串或 {"text": "..."}
+    :return: (归一化为 [{"text": ...}] 的列表, 错误信息)；无输入时返回 (None, None)
+    """
+    if value is None:
+        return None, None
+    if isinstance(value, (str, dict)) or not isinstance(value, (list, tuple)):
+        return None, "suggest_prompt 需为列表（每项为字符串或 {\"text\": ...}）"
+    if len(value) > SUGGEST_PROMPT_MAX_ITEMS:
+        return None, f"suggest_prompt 最多 {SUGGEST_PROMPT_MAX_ITEMS} 条"
+    if not value:
+        return None, "suggest_prompt 不能为空列表"
+    items: List[Dict[str, str]] = []
+    for item in value:
+        text = item.get("text") if isinstance(item, dict) else item
+        if not isinstance(text, str) or not text.strip():
+            return None, "suggest_prompt 每条建议不能为空"
+        text = text.strip()
+        if len(text) > SUGGEST_PROMPT_MAX_CHARS:
+            return None, f"suggest_prompt 每条建议最多 {SUGGEST_PROMPT_MAX_CHARS} 个汉字"
+        items.append({"text": text})
+    return items, None
 
 
 @dataclass
@@ -366,10 +405,23 @@ class QQBotAdapter(sdk.BaseAdapter):
             super().__init__(adapter, target_type, target_id, account_id, rules)
             self._keyboard = None
             self._wakeup = False
+            self._suggest_prompt = None
 
         def Wakeup(self):
             """将下一条单聊消息标记为互动召回消息（is_wakeup，与 msg_id/event_id 互斥）"""
             self._wakeup = True
+            return self
+
+        def Suggest(self, prompts):
+            """为下一条消息附加自动建议（仅单聊文本/Markdown 与流式消息）
+
+            :param prompts: 建议列表，元素为字符串或 {"text": "..."}；最多 3 条、每条 ≤20 个汉字
+            :return: Send 实例，支持链式调用
+
+            :example:
+            >>> await qqbot.Send.To("user", uid).Suggest(["今天天气", "讲个笑话"]).Text("你好")
+            """
+            self._suggest_prompt = prompts
             return self
 
         def Keyboard(self, keyboard):
@@ -402,6 +454,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             custom_template_id: Optional[str] = None,
             kv: Optional[list] = None,
             force_verify_image_resource: bool = False,
+            suggest_prompt: Optional[list] = None,
             **kwargs,
         ):
             """
@@ -412,6 +465,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             :param custom_template_id: 自定义模板ID（字符串）
             :param kv: 模板参数列表
             :param force_verify_image_resource: 校验图片转存结果；转存失败时中断发送
+            :param suggest_prompt: 自动建议列表（仅单聊；最多 3 条、每条 ≤20 个汉字）
             :return: asyncio.Task
 
             :example:
@@ -429,6 +483,8 @@ class QQBotAdapter(sdk.BaseAdapter):
                 data["content"] = content or ""
             if force_verify_image_resource:
                 data["force_verify_image_resource"] = True
+            if suggest_prompt is not None:
+                kwargs.setdefault("suggest_prompt", suggest_prompt)
             return self.Raw_ob12([{"type": "markdown", "data": data}], **kwargs)
 
         def MergeForward(self, nodes, title: str = "合并聊天记录"):
@@ -534,6 +590,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             stream_msg_id: Optional[str] = None,
             index: int = 0,
             input_state: int = 10,
+            suggest_prompt: Optional[list] = None,
             **kwargs,
         ):
             """
@@ -546,6 +603,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             :param stream_msg_id: 续传流ID（分片追加时传上次响应的 id）
             :param index: 分片序号（从0开始）
             :param input_state: 1=生成中 10=结束（默认一次性完成）
+            :param suggest_prompt: 自动建议列表（最多 3 条、每条 ≤20 个汉字）
             :return: asyncio.Task
 
             :example:
@@ -554,6 +612,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             async def _do():
                 target_id = self._target_id
                 account_id = self.send_context.get("account_id")
+                prompts = suggest_prompt if suggest_prompt is not None else self._suggest_prompt
                 self._reset_modifiers()
                 return await self._adapter.stream_message(
                     target_id,
@@ -564,6 +623,7 @@ class QQBotAdapter(sdk.BaseAdapter):
                     stream_msg_id=stream_msg_id,
                     index=index,
                     input_state=input_state,
+                    suggest_prompt=prompts,
                     account_id=account_id,
                 )
 
@@ -575,6 +635,7 @@ class QQBotAdapter(sdk.BaseAdapter):
             self._at_all = False
             self._keyboard = None
             self._wakeup = False
+            self._suggest_prompt = None
 
         def Raw_ob12(self, message, **kwargs):
             """
@@ -584,6 +645,8 @@ class QQBotAdapter(sdk.BaseAdapter):
             """
             if self._wakeup:
                 kwargs.setdefault("is_wakeup", True)
+            if self._suggest_prompt is not None:
+                kwargs.setdefault("suggest_prompt", self._suggest_prompt)
             async def _do():
                 try:
                     # node 段解析：纯 node 列表自动路由合并转发；混合列表降级为纯文本
@@ -887,6 +950,8 @@ class QQBotAdapter(sdk.BaseAdapter):
                 "group_id": str(g.get("group_openid", group_id)),
                 "group_name": g.get("group_name", ""),
                 "qqbot_union_group_openid": g.get("union_group_openid", ""),
+                "qqbot_owner_openid": g.get("owner_openid", ""),
+                "qqbot_owner_union_openid": g.get("owner_union_openid", ""),
             }
             return r
 
@@ -1554,7 +1619,10 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
                 return
             except Exception as e:
                 last_exc = e
-                await asyncio.sleep(0.5 * (attempt + 1))
+                if attempt < TOKEN_RETRY_TIMES - 1:
+                    delay = min(TOKEN_RETRY_BASE_DELAY * (2 ** attempt), TOKEN_RETRY_MAX_DELAY)
+                    delay += random.uniform(0, API_RETRY_JITTER)
+                    await asyncio.sleep(delay)
         self.logger.error(f"账户 {rt.name} 获取 Access Token 失败: {last_exc}")
         raise last_exc  # type: ignore[misc]
 
@@ -1598,44 +1666,87 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         if rt is None or cfg is None:
             name, cfg = self._resolve_account(None)
             rt = self._get_runtime(name, cfg)
-        try:
-            token = await self._ensure_token(rt)
-        except Exception as e:
-            return self.make_error(retcode=33000, message=f"获取 Access Token 失败: {e}")
 
-        headers = {
-            "Authorization": f"QQBot {token}",
-            "X-Union-Appid": cfg.appid,
-            "Content-Type": "application/json",
-        }
-        try:
-            resp = await client.request(
-                method.upper(),
-                url,
-                params={k: str(v) for k, v in (params or {}).items()},
-                json=json_body,
-                data=data,
-                files=files,
-                headers=headers,
-                timeout=30,
-            )
+        result: Optional[dict] = None
+        for attempt in range(API_RETRY_TIMES + 1):
             try:
-                raw = await resp.json()
-            except Exception:
-                raw = None
-            return self._normalize_api_result(raw, resp.status)
-        except ClientTimeoutError:
-            self.logger.error(f"QQBot API 请求超时: {method} {url}")
-            return self.make_error(retcode=33001, message="请求超时")
-        except ClientConnectionError as e:
-            self.logger.error(f"QQBot API 网络连接失败: {e}")
-            return self.make_error(retcode=33000, message=f"网络连接失败: {e}")
-        except ClientError as e:
-            self.logger.error(f"QQBot API 调用失败: {e}")
-            return self.make_error(retcode=33000, message=f"API调用失败: {e}")
-        except Exception as e:
-            self.logger.error(f"QQBot API 调用异常: {e}")
-            return self.make_error(retcode=33000, message=f"API调用异常: {e}")
+                token = await self._ensure_token(rt)
+            except Exception as e:
+                return self.make_error(retcode=33000, message=f"获取 Access Token 失败: {e}")
+
+            headers = {
+                "Authorization": f"QQBot {token}",
+                "X-Union-Appid": cfg.appid,
+                "Content-Type": "application/json",
+            }
+            try:
+                resp = await client.request(
+                    method.upper(),
+                    url,
+                    params={k: str(v) for k, v in (params or {}).items()},
+                    json=json_body,
+                    data=data,
+                    files=files,
+                    headers=headers,
+                    timeout=30,
+                )
+                try:
+                    raw = await resp.json()
+                except Exception:
+                    raw = None
+                result = self._normalize_api_result(raw, resp.status)
+            except ClientTimeoutError:
+                self.logger.error(f"QQBot API 请求超时: {method} {url}")
+                return self.make_error(retcode=33001, message="请求超时")
+            except ClientConnectionError as e:
+                self.logger.error(f"QQBot API 网络连接失败: {e}")
+                return self.make_error(retcode=33000, message=f"网络连接失败: {e}")
+            except ClientError as e:
+                self.logger.error(f"QQBot API 调用失败: {e}")
+                return self.make_error(retcode=33000, message=f"API调用失败: {e}")
+            except Exception as e:
+                self.logger.error(f"QQBot API 调用异常: {e}")
+                return self.make_error(retcode=33000, message=f"API调用异常: {e}")
+
+            if result.get("status") == "ok":
+                return result
+            err_code = self._extract_error_code(result.get("qqbot_raw"))
+            if err_code == TOKEN_INVALID_ERR_CODE:
+                if attempt >= API_RETRY_TIMES:
+                    return result
+                rt.token = ""
+                rt.token_expires = 0.0
+                self.logger.warning(
+                    f"账户 {rt.name} AccessToken 无效或过期({TOKEN_INVALID_ERR_CODE})，刷新凭证后重试"
+                )
+                continue
+            if self._is_retryable_err_code(err_code) and attempt < API_RETRY_TIMES:
+                delay = min(API_RETRY_BASE_DELAY * (2 ** attempt), API_RETRY_MAX_DELAY)
+                delay += random.uniform(0, API_RETRY_JITTER)
+                self.logger.warning(
+                    f"账户 {rt.name} API 服务端错误({err_code})，{delay:.1f}s 后重试({attempt + 1}/{API_RETRY_TIMES})"
+                )
+                await asyncio.sleep(delay)
+                continue
+            return result
+        return result or self.make_error(retcode=34100, message="QQBot API 调用失败")
+
+    @staticmethod
+    def _extract_error_code(raw: Any) -> int:
+        """提取平台错误码：优先 err_code，兼容旧 code 字段；成功/缺失返回 0"""
+        if not isinstance(raw, dict):
+            return 0
+        code = raw.get("err_code")
+        if code is None:
+            code = raw.get("code", 0)
+        try:
+            return int(code or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _is_retryable_err_code(code: int) -> bool:
+        return any(lo <= code <= hi for lo, hi in API_RETRYABLE_ERR_RANGES)
 
     def _normalize_api_result(self, raw: Any, status_code: int = 0) -> dict:
         if raw is None:
@@ -1650,7 +1761,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         if not isinstance(raw, dict):
             return self.make_response(data=raw, raw=raw)
 
-        code = raw.get("code", 0)
+        code = self._extract_error_code(raw)
         if 200 <= (status_code or 200) < 300 and code in (0, None):
             msg_id = raw.get("id", "")
             return self.make_response(
@@ -2092,6 +2203,19 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
 
         params: Dict[str, Any] = {"msg_type": msg_type}
 
+        suggest_prompt: Optional[List[Dict[str, str]]] = None
+        suggest_prompt_raw = kwargs.get("suggest_prompt")
+        if suggest_prompt_raw is not None:
+            if target_type != "user":
+                return self.make_error(retcode=10003, message="suggest_prompt 仅支持单聊")
+            if msg_type not in (0, 2):
+                return self.make_error(
+                    retcode=10003, message="suggest_prompt 仅支持文本或 Markdown 消息"
+                )
+            suggest_prompt, suggest_error = _normalize_suggest_prompt(suggest_prompt_raw)
+            if suggest_error:
+                return self.make_error(retcode=10003, message=suggest_error)
+
         if is_wakeup:
             if target_type != "user":
                 return self.make_error(retcode=10003, message="is_wakeup 仅支持单聊")
@@ -2193,6 +2317,9 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             params["keyboard"] = keyboard
             params["bot_appid"] = cfg.appid
 
+        if suggest_prompt:
+            params["suggest_prompt"] = suggest_prompt
+
         result = await self._request("POST", endpoint, json_body=params, account_id=name)
         self._register_outbound_message(result, target_type, target_id)
         return result
@@ -2272,6 +2399,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         input_state: int = 10,
         msg_seq: Optional[int] = None,
         is_wakeup: bool = False,
+        suggest_prompt: Optional[list] = None,
         account_id: Optional[str] = None,
     ) -> dict:
         """
@@ -2279,7 +2407,14 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
 
         多轮追加：首次调用不传 stream_msg_id，从响应 data.id 取得流ID；
         后续调用传 stream_msg_id=流ID、index 递增；结束时 input_state=10。
+
+        :param suggest_prompt: 自动建议列表（最多 3 条、每条 ≤20 个汉字）
         """
+        normalized_prompts: Optional[List[Dict[str, str]]] = None
+        if suggest_prompt is not None:
+            normalized_prompts, suggest_error = _normalize_suggest_prompt(suggest_prompt)
+            if suggest_error:
+                return self.make_error(retcode=10003, message=suggest_error)
         if not msg_id and not event_id and user_id:
             msg_id = self._pending_msg_ids.get(f"user:{user_id}", "")
         payload: Dict[str, Any] = {
@@ -2296,6 +2431,8 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             payload["msg_id"] = msg_id
         if event_id:
             payload["event_id"] = event_id
+        if normalized_prompts:
+            payload["suggest_prompt"] = normalized_prompts
         return await self._request("POST", f"/v2/users/{user_id}/stream_messages", json_body=payload, account_id=account_id)
 
     # ==================== 富媒体上传 ====================
@@ -2869,6 +3006,8 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         )
 
     async def create_announce(self, guild_id: str, channel_id: str, message_id: str = "", account_id: Optional[str] = None) -> dict:
+        """【已下线】创建频道公告（平台已下线该接口，调用预计由平台返回错误；保留签名兼容）"""
+        self.logger.warning("create_announce: 频道公告创建接口已下线，调用预计失败")
         body = {"channel_id": channel_id}
         if message_id:
             body["message_id"] = message_id
@@ -2976,8 +3115,28 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         return await self._request("GET", f"/v2/groups/{group_id}/info", account_id=account_id)
 
     async def get_group_bot_state(self, group_id: str, account_id: Optional[str] = None) -> dict:
-        """获取机器人在群内的状态（是否管理员/消息接收设置等）"""
+        """获取机器人在群内的状态（是否管理员/消息接收设置等，含 admin_permissions 权限快照）"""
         return await self._request("GET", f"/v2/groups/{group_id}/bot_state", account_id=account_id)
+
+    async def get_group_announces(
+        self, group_id: str, cursor: str = "", limit: int = 10, account_id: Optional[str] = None
+    ) -> dict:
+        """查询群公告列表（GET /v2/groups/{group_openid}/announces，游标分页）
+
+        :param group_id: 群 openid
+        :param cursor: 分页游标，首页传空
+        :param limit: 单页数量（默认 10，最大 50）
+        :return: 标准响应，data 含 announces（公告与入群须知合并列表）与 next_cursor
+        """
+        params: Dict[str, str] = {}
+        if cursor:
+            params["cursor"] = cursor
+        if limit:
+            params["limit"] = str(limit)
+        return await self._request(
+            "GET", f"/v2/groups/{group_id}/announces",
+            params=params or None, account_id=account_id,
+        )
 
     async def get_group_members(self, group_id: str, cursor: str = "", account_id: Optional[str] = None) -> dict:
         """获取群成员列表（单页，响应含 next_cursor）"""

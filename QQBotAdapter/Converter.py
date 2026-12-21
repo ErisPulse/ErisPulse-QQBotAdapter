@@ -50,10 +50,15 @@ class QQBotConverter(BaseConverter):
             # ==================== 群通知 ====================
             "GROUP_ADD_ROBOT": ("notice", "group_increase"),
             "GROUP_DEL_ROBOT": ("notice", "group_decrease"),
+            # 已下线：由 GROUP_BOT_RECV_SCOPE_CHANGE 取代，保留映射兼容历史事件
             "GROUP_MSG_REJECT": ("notice", "group_block"),
             "GROUP_MSG_RECEIVE": ("notice", "group_allow"),
+            "GROUP_BOT_PROACTIVE_MSG_CHANGE": ("notice", "qqbot_group_proactive_msg_change"),
+            "GROUP_BOT_RECV_SCOPE_CHANGE": ("notice", "qqbot_group_recv_scope_change"),
+            "GROUP_BOT_PERMISSION_CHANGE": ("notice", "qqbot_group_bot_permission_change"),
             "GROUP_MEMBER_ADD": ("notice", "group_member_increase"),
             "GROUP_MEMBER_REMOVE": ("notice", "group_member_decrease"),
+            "GROUP_MEMBER_ROLE_CHANGE": ("notice", "qqbot_group_member_role_change"),
             # ==================== 频道通知 ====================
             "GUILD_CREATE": ("notice", "guild_create"),
             "GUILD_UPDATE": ("notice", "guild_update"),
@@ -458,6 +463,40 @@ class QQBotConverter(BaseConverter):
         elif raw_type in ("GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT", "GROUP_MSG_REJECT", "GROUP_MSG_RECEIVE"):
             base_event["group_id"] = raw_event.get("group_openid", "")
             base_event["operator_id"] = str(raw_event.get("op_member_openid", ""))
+        elif raw_type in (
+            "GROUP_BOT_PROACTIVE_MSG_CHANGE",
+            "GROUP_BOT_RECV_SCOPE_CHANGE",
+            "GROUP_BOT_PERMISSION_CHANGE",
+        ):
+            base_event["group_id"] = raw_event.get("group_openid", "")
+            base_event["operator_id"] = str(raw_event.get("op_member_openid", ""))
+            if raw_event.get("bot_openid"):
+                base_event["qqbot_bot_openid"] = raw_event.get("bot_openid")
+            if raw_type == "GROUP_BOT_PROACTIVE_MSG_CHANGE":
+                base_event["qqbot_allow_proactive_msg"] = bool(
+                    raw_event.get("allow_proactive_msg", False)
+                )
+                base_event["qqbot_previous_allow_proactive_msg"] = bool(
+                    raw_event.get("previous_allow_proactive_msg", False)
+                )
+            elif raw_type == "GROUP_BOT_RECV_SCOPE_CHANGE":
+                base_event["qqbot_recv_msg_setting"] = raw_event.get("recv_msg_setting", "")
+                base_event["qqbot_previous_recv_msg_setting"] = raw_event.get(
+                    "previous_recv_msg_setting", ""
+                )
+            else:
+                base_event["qqbot_changes"] = raw_event.get("changes", []) or []
+        elif raw_type == "GROUP_MEMBER_ROLE_CHANGE":
+            base_event["group_id"] = raw_event.get("group_openid", "")
+            base_event["user_id"] = str(raw_event.get("member_openid", ""))
+            base_event["operator_id"] = str(raw_event.get("op_member_openid", ""))
+            base_event["role"] = self._map_group_role(raw_event.get("member_role", ""))
+            base_event["qqbot_member_openid"] = str(raw_event.get("member_openid", ""))
+            base_event["qqbot_member_role"] = raw_event.get("member_role", "")
+            base_event["qqbot_previous_member_role"] = raw_event.get("previous_member_role", "")
+            base_event["qqbot_admin_permissions"] = raw_event.get("admin_permissions", []) or []
+            if raw_event.get("bot_openid"):
+                base_event["qqbot_bot_openid"] = raw_event.get("bot_openid")
         elif raw_type in ("FRIEND_ADD", "FRIEND_DEL"):
             base_event["user_id"] = str(raw_event.get("openid", ""))
             base_event["user_nickname"] = ""

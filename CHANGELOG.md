@@ -7,6 +7,30 @@
 
 ---
 
+## [5.5.0] - 2026-12-21
+
+### 新增
+
+- 自动建议：单聊文本/Markdown 与流式消息支持 `suggest_prompt`（`Send.Suggest()`、`Markdown(..., suggest_prompt=...)`、`Stream(..., suggest_prompt=...)`、`stream_message(..., suggest_prompt=...)`），本地校验最多 3 条、每条 ≤20 个汉字且不能为空。
+- 群事件：新增 `GROUP_BOT_PROACTIVE_MSG_CHANGE`、`GROUP_BOT_RECV_SCOPE_CHANGE`、`GROUP_BOT_PERMISSION_CHANGE`、`GROUP_MEMBER_ROLE_CHANGE` 转换（notice；detail_type 为 `qqbot_group_proactive_msg_change` / `qqbot_group_recv_scope_change` / `qqbot_group_bot_permission_change` / `qqbot_group_member_role_change`）。
+- 群公告：新增 `get_group_announces(group_openid, cursor="", limit=10)`（GET `/v2/groups/{group_openid}/announces`，游标分页，含公告与入群须知）。
+- 群字段：`Api.get_group_info` 补充 `qqbot_owner_openid` / `qqbot_owner_union_openid`；`get_group_bot_state` 透传 `admin_permissions`。
+- 平台错误：`_normalize_api_result` 兼容 `err_code` 字段（旧 `code` 保持兼容）；新增错误处理与重试策略——仅 `50000000~59999999` 服务端错误与 `40011027`（刷新凭证后）自动重试，指数退避+抖动+次数上限（`API_RETRY_TIMES=2`），重试复用同一请求体，其余错误不重试。
+
+### 变更
+
+- `GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` 已被平台下线并合并至 `GROUP_BOT_RECV_SCOPE_CHANGE`，旧映射保留兼容；发送群消息 `event_id` 可回复事件集合同步调整为 `GROUP_BOT_RECV_SCOPE_CHANGE`。
+- `_refresh_token` 重试改为指数退避+抖动（`TOKEN_RETRY_BASE_DELAY` / `TOKEN_RETRY_MAX_DELAY`），末次失败不再等待。
+- platform-features 与各语言 README 同步新事件、群公告、重试策略、群消息私聊回复/撤回错误码透传说明与下线标注。
+
+### 废弃
+
+- `create_announce`（频道公告创建）接口已被平台下线：保留方法签名并打印 warning，调用预计由平台返回错误。
+
+### 修复
+
+- 仅含 `err_code` 的失败响应（HTTP 200）此前被误判为成功，现正确归一化为 `retcode=34100` 并保留原始响应在 `qqbot_raw`。
+
 ## [5.4.1] - 2026-12-15
 
 ### 修复

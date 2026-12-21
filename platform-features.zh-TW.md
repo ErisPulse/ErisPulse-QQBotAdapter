@@ -8,9 +8,9 @@ QQBotAdapter 是基於QQ官方機器人（QQ OpenAPI）協議構建的適配器�
 
 ## 文件訊息
 
-- 對應模塊版本: 5.4.1
+- 對應模塊版本: 5.5.0
 - 維護者: ErisPulse
-- 最後更新: 2026-12-15
+- 最後更新: 2026-12-21
 
 ## 基本資訊
 
@@ -21,6 +21,16 @@ QQBotAdapter 是基於QQ官方機器人（QQ OpenAPI）協議構建的適配器�
 - API根地址：`https://api.bot.qq.com`（v5 起官方統一域名，sandbox 已廢棄）
 - OneBot12相容：訊息收發、事件、**標準Api動作**、**請求操作**全覆蓋
 - 多帳戶：支持，`accounts` 下任意帳戶並行（可混合 websocket/webhook 模式）
+
+## v5.5.0 官方文件增量
+
+- 自動建議（`suggest_prompt`）：單聊文字/Markdown 與流式訊息支援自動建議（最多 3 條、每條 ≤20 個漢字、不能為空）：`Send.To("user", uid).Suggest([...]).Text(...)`、`Markdown(..., suggest_prompt=[...])`、`Stream(..., suggest_prompt=[...])`、`stream_message(..., suggest_prompt=[...])`。
+- 錯誤處理與重試：失敗依 `err_code` 判定（相容舊 `code`）；僅 `50000000~59999999` 伺服器內部錯誤與 `40011027`（重新取得憑證後重試）自動重試（指數退避＋抖動＋次數上限），其餘錯誤不重試，原始回應保留在 `qqbot_raw`。
+- 新群事件：`GROUP_BOT_PROACTIVE_MSG_CHANGE`、`GROUP_BOT_RECV_SCOPE_CHANGE`、`GROUP_BOT_PERMISSION_CHANGE`、`GROUP_MEMBER_ROLE_CHANGE`（intent 25）→ notice detail_type 為 `qqbot_group_proactive_msg_change`、`qqbot_group_recv_scope_change`、`qqbot_group_bot_permission_change`、`qqbot_group_member_role_change`；`GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` 已下線並合併至 `GROUP_BOT_RECV_SCOPE_CHANGE`（舊映射保留相容）；群訊息 `event_id` 被動回覆支援 `GROUP_BOT_RECV_SCOPE_CHANGE`。
+- 群公告列表：`get_group_announces(group_openid, cursor="", limit=10)`（GET /v2/groups/{group_openid}/announces，游標分頁，含公告與入群須知）。
+- 群欄位：`Api.get_group_info` 補充 `qqbot_owner_openid` / `qqbot_owner_union_openid`；`get_group_bot_state` 回應的 `admin_permissions` 原樣透傳。
+- 下線：頻道公告 `create_announce` 對應接口已下線（保留方法簽名並輸出 warning）。
+- 群訊息私聊回覆：`Send.To("user", sender_openid).Reply(group_msg_id)` 顯式攜帶群訊息 `msg_id` 即可（需好友關係，次數與群內回覆共用）。
 
 ## v5.4.0 官方文件增量
 
@@ -103,6 +113,12 @@ intents = '["GUILDS", "GUILD_MESSAGES", "DIRECT_MESSAGE", "GROUP_AND_C2C_EVENT",
 | 34001 | 請求不存在或已過期（Request DSL） |
 | 34003 | 請求上下文缺少路由參數（Request DSL） |
 | 34100 | 平台業務錯誤（原始響應與官方 code 保留在 `qqbot_raw`） |
+
+### 錯誤處理與重試策略（5.5.0）
+
+- 失敗依 `err_code` 判定（相容舊 `code`）；錯誤統一歸一化為 `retcode=34100`，原始回應保留在 `qqbot_raw`。
+- 自動重試僅限 `50000000~59999999` 伺服器內部錯誤（1s 起指數退避、上限 8s、抖動 ≤0.5s，`API_RETRY_TIMES` 最多重試 2 次）與 `40011027`（AccessToken 無效/過期：重新取得 token 後重試，計入上限）。
+- 其餘錯誤不重試；重試復用同一請求體，確保 `msg_id`+`msg_seq` 冪等。
 
 ### 通知事件命名（5.3.x）
 
@@ -305,7 +321,7 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 `add_guild_member_role` / `remove_guild_member_role`、`kick_guild_member`
 
 ### 權限 / 公告 / 表態
-`get_channel_role_permissions`、`update_channel_role_permissions`、`get_channel_member_permissions`（擴展動作 `qqbot.get_channel_member_permissions`）、`update_channel_member_permissions`、`create_announce`、
+`get_channel_role_permissions`、`update_channel_role_permissions`、`get_channel_member_permissions`（擴展動作 `qqbot.get_channel_member_permissions`）、`update_channel_member_permissions`、`create_announce`（已下線，保留相容）、
 `add_reaction`、`delete_reaction`、`get_reaction_users`
 
 ### 日程 / 帖子 / 音頻
@@ -316,7 +332,8 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 ### 群管理（v2，**部分接口僅白名單機器人開放**）
 ```python
 await qqbot.get_group_info_raw(group_openid)          # 群信息
-await qqbot.get_group_bot_state(group_openid)         # 机器人在群状态
+await qqbot.get_group_bot_state(group_openid)         # 机器人在群状态（含 admin_permissions）
+await qqbot.get_group_announces(group_openid)         # 群公告列表（游標分頁，含入群須知）
 await qqbot.get_group_members(group_openid)           # 成员列表（含 next_cursor）
 await qqbot.get_group_member(group_openid, member_openid)
 await qqbot.batch_remove_group_members(group_openid, [member_openid], add_to_blacklist=False)

@@ -44,12 +44,16 @@ QQBotAdapter — адаптер протокола официального бо
 | FRIEND_DEL | friend_del |
 | GROUP_ADD_ROBOT | group_add |
 | GROUP_DEL_ROBOT | group_del |
-| GROUP_MSG_REJECT | group_block |
-| GROUP_MSG_RECEIVE | group_allow |
+| GROUP_MSG_REJECT | group_block (упразднено, объединено в GROUP_BOT_RECV_SCOPE_CHANGE) |
+| GROUP_MSG_RECEIVE | group_allow (упразднено, объединено в GROUP_BOT_RECV_SCOPE_CHANGE) |
+| GROUP_BOT_RECV_SCOPE_CHANGE | qqbot_group_recv_scope_change (новое в v5.5.0) |
+| GROUP_BOT_PROACTIVE_MSG_CHANGE | qqbot_group_proactive_msg_change (новое в v5.5.0) |
+| GROUP_BOT_PERMISSION_CHANGE | qqbot_group_bot_permission_change (новое в v5.5.0) |
 | C2C_MSG_REJECT | private_block |
 | C2C_MSG_RECEIVE | private_allow |
 | GROUP_MEMBER_ADD | group_member_add (новое в v5) |
 | GROUP_MEMBER_REMOVE | group_member_remove (новое в v5) |
+| GROUP_MEMBER_ROLE_CHANGE | qqbot_group_member_role_change (новое в v5.5.0) |
 | GROUP_JOIN_REQUEST | group_join_request (новое в v5, событие request) |
 | GUILD_MEMBER_ADD | guild_member_add |
 | GUILD_MEMBER_UPDATE | guild_member_update |
@@ -70,7 +74,11 @@ QQBotAdapter — адаптер протокола официального бо
 | Событие запроса (вступление в группу) | group | **type=request**, содержит request_id, поддерживает одобрение |
 | Добавление/удаление друга | friend_add / friend_del | Пользователь добавляет/удаляет бота из друзей |
 | Добавление/удаление группы | group_increase / group_decrease | Группа добавляет/удаляет бота |
-| Блокировка/разрешение сообщений группы | group_block / group_allow | Группа отклоняет/разрешает сообщения бота |
+| Блокировка/разрешение сообщений группы | group_block / group_allow | Группа отклоняет/разрешает сообщения бота (упразднено, см. qqbot_group_recv_scope_change) |
+| Переключение активных сообщений бота в группе | qqbot_group_proactive_msg_change | Владелец/администратор переключает активные сообщения (новое в v5.5.0) |
+| Изменение области получения сообщений ботом | qqbot_group_recv_scope_change | Заменяет group_block / group_allow (новое в v5.5.0) |
+| Изменение прав администратора бота в группе | qqbot_group_bot_permission_change | Изменение пунктов прав (новое в v5.5.0) |
+| Изменение роли участника группы | qqbot_group_member_role_change | Назначение/снятие администратора и т.п. (новое в v5.5.0) |
 | Блокировка/разрешение личных | private_block / private_allow | Пользователь отклоняет/разрешает личный чат с ботом |
 | Добавление/удаление участника группы | group_member_increase / group_member_decrease | Изменения участников **группы** (новое в v5) |
 | Добавление/обновление/удаление участника канала | guild_member_increase / guild_member_update / guild_member_decrease | Изменения участников **канала** |

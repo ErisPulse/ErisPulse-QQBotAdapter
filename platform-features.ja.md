@@ -8,9 +8,9 @@ QQBotAdapter は QQ 公式ボット（QQ OpenAPI）プロトコル上に構築�
 
 ## ドキュメント情報
 
-- 対応モジュールバージョン: 5.4.1
+- 対応モジュールバージョン: 5.5.0
 - メンテナー: ErisPulse
-- 最終更新: 2026-12-15
+- 最終更新: 2026-12-21
 
 ## 基本情報
 
@@ -21,6 +21,16 @@ QQBotAdapter は QQ 公式ボット（QQ OpenAPI）プロトコル上に構築�
 - API ルート：`https://api.bot.qq.com`（v5 以降の公式統一ドメイン、sandbox 廃止）
 - OneBot12 互換：メッセージ送受信・イベント・**標準 Api アクション**・**リクエスト操作**を完全カバー
 - マルチアカウント：対応；`accounts` 配下の任意アカウントが並行（websocket/webhook モード混在可）
+
+## v5.5.0 公式ドキュメント同期
+
+- 自動提案（`suggest_prompt`）：単聊のテキスト/Markdown とストリーミングメッセージに対応（最大 3 件、各 20 文字以内、空不可）：`Send.To("user", uid).Suggest([...]).Text(...)`、`Markdown(..., suggest_prompt=[...])`、`Stream(..., suggest_prompt=[...])`、`stream_message(..., suggest_prompt=[...])`。
+- エラー処理と再試行：失敗判定は `err_code` を優先（旧 `code` 互換）；`50000000~59999999` のサーバー内部エラーと `40011027`（トークン更新後に再試行）のみ自動再試行（指数バックオフ＋ジッター＋回数上限）、その他は再試行せず `qqbot_raw` に元レスポンスを保持。
+- 新グループイベント：`GROUP_BOT_PROACTIVE_MSG_CHANGE`、`GROUP_BOT_RECV_SCOPE_CHANGE`、`GROUP_BOT_PERMISSION_CHANGE`、`GROUP_MEMBER_ROLE_CHANGE`（intent 25）→ notice の detail_type は `qqbot_group_proactive_msg_change`、`qqbot_group_recv_scope_change`、`qqbot_group_bot_permission_change`、`qqbot_group_member_role_change`；`GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` は廃止され `GROUP_BOT_RECV_SCOPE_CHANGE` に統合（旧マッピングは互換維持）；グループメッセージの `event_id` パッシブ返信は `GROUP_BOT_RECV_SCOPE_CHANGE` に対応。
+- グループ告知リスト：`get_group_announces(group_openid, cursor="", limit=10)`（GET /v2/groups/{group_openid}/announces、カーソルページング、告知と入群注意事項）。
+- グループフィールド：`Api.get_group_info` に `qqbot_owner_openid` / `qqbot_owner_union_openid` を追加；`get_group_bot_state` の `admin_permissions` はそのまま透過。
+- 廃止：チャンネル告知 `create_announce` のエンドポイントは廃止（シグネチャ維持、呼び出し時に warning 出力）。
+- グループメッセージへの個人チャット返信：`Send.To("user", sender_openid).Reply(group_msg_id)` でグループ `msg_id` を透過（友達関係が必要、グループ内返信と回数上限を共有）。
 
 ## v5.4.0 公式ドキュメント同期
 
@@ -103,6 +113,12 @@ intents = '["GUILDS", "GUILD_MESSAGES", "DIRECT_MESSAGE", "GROUP_AND_C2C_EVENT",
 | 34001 | リクエストが存在しないか期限切れ（Request DSL） |
 | 34003 | リクエストコンテキストのルーティングパラメータ欠落（Request DSL） |
 | 34100 | プラットフォーム業務エラー（元レスポンスと公式 code は `qqbot_raw` に保持） |
+
+### エラー処理と再試行ポリシー（5.5.0）
+
+- 失敗判定は `err_code` を優先（旧 `code` 互換）；エラーは `retcode=34100` に正規化し、元レスポンスは `qqbot_raw` に保持。
+- 自動再試行は `50000000~59999999` のサーバー内部エラー（1s からの指数バックオフ、上限 8s、ジッター ≤0.5s、`API_RETRY_TIMES` により最大 2 回）と `40011027`（AccessToken 無効/期限切れ：トークン再取得後に再試行、回数に算入）のみ。
+- その他のエラーは再試行しない；再試行時は同一リクエストボディを再利用し `msg_id`+`msg_seq` の冪等性を保つ。
 
 ### 通知イベント命名（5.3.x）
 
@@ -305,7 +321,7 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 `add_guild_member_role` / `remove_guild_member_role`, `kick_guild_member`
 
 ### 権限 / 公告 / リアクション
-`get_channel_role_permissions`, `update_channel_role_permissions`, `get_channel_member_permissions` (extension action `qqbot.get_channel_member_permissions`), `update_channel_member_permissions`, `create_announce`, 
+`get_channel_role_permissions`, `update_channel_role_permissions`, `get_channel_member_permissions` (extension action `qqbot.get_channel_member_permissions`), `update_channel_member_permissions`, `create_announce` (廃止、互換維持),
 `add_reaction`, `delete_reaction`, `get_reaction_users`
 
 ### スケジュール / スレッド / 音声
@@ -316,7 +332,8 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 ### グループ管理（v2、**一部エンドポイントはホワイトリストボットのみ**）
 ```python
 await qqbot.get_group_info_raw(group_openid)          # グループ情報
-await qqbot.get_group_bot_state(group_openid)         # グループ内ボット状態
+await qqbot.get_group_bot_state(group_openid)         # グループ内ボット状態（admin_permissions 含む）
+await qqbot.get_group_announces(group_openid)         # グループ告知リスト（カーソルページング、入群注意事項含む）
 await qqbot.get_group_members(group_openid)           # メンバー一覧（next_cursor 含む）
 await qqbot.get_group_member(group_openid, member_openid)
 await qqbot.batch_remove_group_members(group_openid, [member_openid], add_to_blacklist=False)

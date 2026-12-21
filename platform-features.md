@@ -8,9 +8,9 @@ QQBotAdapter 是基于QQ官方机器人（QQ OpenAPI）协议构建的适配器�
 
 ## 文档信息
 
-- 对应模块版本: 5.4.1
+- 对应模块版本: 5.5.0
 - 维护者: ErisPulse
-- 最后更新: 2026-12-15
+- 最后更新: 2026-12-21
 
 ## 基本信息
 
@@ -21,6 +21,31 @@ QQBotAdapter 是基于QQ官方机器人（QQ OpenAPI）协议构建的适配器�
 - API根地址：`https://api.bot.qq.com`（v5 起官方统一域名，sandbox 已废弃）
 - OneBot12兼容：消息收发、事件、**标准Api动作**、**请求操作**全覆盖
 - 多账户：支持，`accounts` 下任意账户并行（可混合 websocket/webhook 模式）
+
+## v5.5.0 官方文档增量
+
+- **自动建议（`suggest_prompt`）**：单聊文本/Markdown 及流式消息支持自动建议（最多 3 条、每条 ≤20 个汉字、不能为空）。
+- **错误处理与重试**：失败响应优先按 `err_code`（兼容旧 `code`）判定；仅 `50000000~59999999` 服务端内部错误与 `40011027`（AccessToken 无效/过期，刷新凭证后）自动重试，其余错误不重试、原样保留 `qqbot_raw`。
+- **新群事件**：`GROUP_BOT_PROACTIVE_MSG_CHANGE`、`GROUP_BOT_RECV_SCOPE_CHANGE`、`GROUP_BOT_PERMISSION_CHANGE`、`GROUP_MEMBER_ROLE_CHANGE`（intent `GROUP_AND_C2C_EVENT`，即 25）；`GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` 已下线，合并至 `GROUP_BOT_RECV_SCOPE_CHANGE`（旧映射保留兼容）；发送群消息 `event_id` 可回复事件集合同步调整为 `GROUP_BOT_RECV_SCOPE_CHANGE`。
+- **群公告列表**：新增 `get_group_announces(group_openid, cursor="", limit=10)`（GET `/v2/groups/{group_openid}/announces`，游标分页，返回公告与入群须知）。
+- **群字段**：`Api.get_group_info` 补充 `qqbot_owner_openid` / `qqbot_owner_union_openid`；`get_group_bot_state` 响应的 `admin_permissions`（`remove_member` / `recall_others_message` / `at_all_members` 及群主授权状态）原样透传。
+- **下线**：频道公告创建 `create_announce` 对应接口已下线（保留方法签名并打印 warning，调用预计由平台返回错误）。
+- **群消息私聊回复**：`Send.To("user", sender_openid).Reply(group_msg_id)` 显式携带群消息 `msg_id` 即可私聊回复（需好友关系，次数与群内回复共用）；群消息撤回错误码（如 `40064009/40064010/40064011`）原样保留在 `qqbot_raw`。
+
+```python
+# 自动建议（单聊文本 / Markdown / 流式）
+await qqbot.Send.To("user", uid).Suggest(["今天天气", "讲个笑话"]).Text("你好")
+await qqbot.Send.To("user", uid).Markdown("# 标题", suggest_prompt=["总结成三点"])
+await qqbot.Send.To("user", uid).Stream("回答", suggest_prompt=["继续"])
+await qqbot.stream_message(uid, "回答", suggest_prompt=["继续"])
+
+# 群公告列表（游标分页）
+page = await qqbot.get_group_announces(group_openid, limit=10)
+nxt = page["data"]["next_cursor"]
+
+# 群消息私聊回复发送者（需好友关系）
+await qqbot.Send.To("user", sender_openid).Reply(group_msg_id).Text("私聊回复")
+```
 
 ## v5.4.0 官方文档增量
 
@@ -113,6 +138,15 @@ intents = '["GUILDS", "GUILD_MESSAGES", "DIRECT_MESSAGE", "GROUP_AND_C2C_EVENT",
 | 34001 | 请求不存在或已过期（Request DSL） |
 | 34003 | 请求上下文缺少路由参数（Request DSL） |
 | 34100 | 平台业务错误（原始响应与官方 code 保留在 `qqbot_raw`） |
+
+### 错误处理与重试策略（5.5.0）
+
+- **错误判定**：优先读取响应体 `err_code`（兼容旧 `code` 字段）；失败统一归一化为 `retcode=34100`，原始响应（含 `err_code`/`code`/`message`/`trace_id`）保留在 `qqbot_raw`
+- **可重试（自动）**：`50000000~59999999` 服务端内部错误——指数退避（`1s` 起，封顶 `8s`）加随机抖动（≤`0.5s`），最多重试 2 次（`API_RETRY_TIMES`），参数集中于 `API_RETRY_*` 常量
+- **凭证刷新**：`40011027`（AccessToken 无效或过期）清空凭证重新获取 token 后重试（计入重试上限）
+- **不重试**：其余错误码一律不重试，直接返回失败；重试复用同一请求体，消息发送的 `msg_id`+`msg_seq` 保持一致以满足平台幂等去重
+- **重点场景**：关系链失效（`40011028/40054004/40034101/40011036`）、配额上限（`40034145/40034146`）、用户拒收（`40054013`）、群主动消息开关未开（`40034105`）请按官方指引停止发送并修正状态，不要重试
+- **Token 获取重试**：`_refresh_token` 最多 3 次，指数退避 `0.5s` 起封顶 `4s` 加抖动
 
 ### 通知事件命名（5.3.x）
 
@@ -221,6 +255,20 @@ r = await qqbot.stream_message(openid, "第二段", stream_msg_id=stream_id, ind
 r = await qqbot.stream_message(openid, "最后一段", stream_msg_id=stream_id, index=2, input_state=10)
 ```
 
+### 自动建议（v5.5.0，单聊）
+
+单聊文本、Markdown 与流式消息可携带 `suggest_prompt`（官方结构 `[{"text": "..."}]`，适配器兼容字符串列表）：
+
+```python
+await qqbot.Send.To("user", uid).Suggest(["今天天气", "讲个笑话"]).Text("你好")
+await qqbot.Send.To("user", uid).Markdown("# 标题", suggest_prompt=["总结成三点"])
+await qqbot.Send.To("user", uid).Stream("回答", suggest_prompt=["继续"])
+await qqbot.stream_message(uid, "回答", suggest_prompt=["继续"])
+```
+
+- 限制：仅 `user` 目标 + 文本/Markdown（或流式消息）；单条消息最多 3 条、每条 ≤20 个汉字、不能为空；本地校验失败返回 `retcode=10003`
+- 重试时复用同一请求体（含 `msg_seq`），满足平台幂等要求
+
 ### 撤回消息
 
 ```python
@@ -315,7 +363,7 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 `add_guild_member_role` / `remove_guild_member_role`、`kick_guild_member`
 
 ### 权限 / 公告 / 表态
-`get_channel_role_permissions`、`update_channel_role_permissions`、`get_channel_member_permissions`（扩展动作 `qqbot.get_channel_member_permissions`）、`update_channel_member_permissions`、`create_announce`、
+`get_channel_role_permissions`、`update_channel_role_permissions`、`get_channel_member_permissions`（扩展动作 `qqbot.get_channel_member_permissions`）、`update_channel_member_permissions`、`create_announce`（已下线，保留兼容）、
 `add_reaction`、`delete_reaction`、`get_reaction_users`
 
 ### 日程 / 帖子 / 音频
@@ -326,7 +374,8 @@ await qqbot.approve_group_join(group_openid, member_openid, approve=False, rejec
 ### 群管理（v2，**部分接口仅白名单机器人开放**）
 ```python
 await qqbot.get_group_info_raw(group_openid)          # 群信息
-await qqbot.get_group_bot_state(group_openid)         # 机器人在群状态
+await qqbot.get_group_bot_state(group_openid)         # 机器人在群状态（含 admin_permissions）
+await qqbot.get_group_announces(group_openid)         # 群公告列表（游标分页，含入群须知）
 await qqbot.get_group_members(group_openid)           # 成员列表（含 next_cursor）
 await qqbot.get_group_member(group_openid, member_openid)
 await qqbot.batch_remove_group_members(group_openid, [member_openid], add_to_blacklist=False)
@@ -421,6 +470,7 @@ webhook_path = "/webhook"    # 多 webhook 账户自动追加账户名避免冲�
 10. **新消息段（5.4.0）**：`qqbot_ark`（结构化卡片，含 `ark_type`/`ark_name`/`fields`）与 `qqbot_quote`（引用消息元素 `elements`）
 11. **被动回复规则（2026-11）**：单聊 60 分钟 4 次；群聊 60 分钟 5 次（群主/管理员 50 次）；群消息 `msg_id` 可用于私聊回复发送者（需好友关系，次数与群内回复共用）
 12. **群消息撤回错误码（2026-11）**：平台通过错误码区分"消息已撤回/被其他成员撤回"，适配器透传原始 `code`/`message`（保留在 `qqbot_raw`）
+13. **新群事件（5.5.0）**：`GROUP_BOT_PROACTIVE_MSG_CHANGE` → `qqbot_group_proactive_msg_change`、`GROUP_BOT_RECV_SCOPE_CHANGE` → `qqbot_group_recv_scope_change`、`GROUP_BOT_PERMISSION_CHANGE` → `qqbot_group_bot_permission_change`、`GROUP_MEMBER_ROLE_CHANGE` → `qqbot_group_member_role_change`（均为 `type=notice`）；事件 `id` 保留为 `event_id`，群消息被动回复 `event_id` 支持 `GROUP_BOT_RECV_SCOPE_CHANGE`；`GROUP_MSG_RECEIVE` / `GROUP_MSG_REJECT` 已下线，旧映射保留兼容
 
 ## 使用示例
 
