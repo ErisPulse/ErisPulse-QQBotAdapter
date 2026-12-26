@@ -8,9 +8,9 @@ QQBotAdapter は QQ 公式ボット（QQ OpenAPI）プロトコル上に構築�
 
 ## ドキュメント情報
 
-- 対応モジュールバージョン: 5.5.0
+- 対応モジュールバージョン: 5.5.1
 - メンテナー: ErisPulse
-- 最終更新: 2026-12-21
+- 最終更新: 2026-12-26
 
 ## 基本情報
 
@@ -156,7 +156,7 @@ qqbot = sdk.adapter.get("qqbot")
 # テキスト送信
 await qqbot.Send.To("user", user_openid).Text("Hello World!")
 
-# グループ @メッセージ（自動で <qqbot-at-user id="x" /> 形式を使用）
+# グループ @メンバー（@ は markdown メッセージでのみ描画されるため、自動で msg_type=2 として送信）
 await qqbot.Send.To("group", group_openid).At("member_openid").Text("@あなた")
 await qqbot.Send.To("group", group_openid).AtAll().Text("公告")
 
@@ -173,6 +173,8 @@ await qqbot.Send.To("group", group_openid).Reply(msg_id).Text("返信内容")
 # マルチアカウント（Using/Account でアカウント名または bot_id 指定）
 await qqbot.Send.Using("account2").To("group", group_openid).Text("2 つ目のボットから")
 ```
+
+グループの `@メンバー`（`At()`、`mention` セグメント、`event.reply(..., at_sender=True)`）：QQ は `<qqbot-at-user id="member_openid" />` を markdown メッセージでのみ描画するため、`mention` セグメントを含むグループのテキストメッセージは自動で markdown メッセージ（`msg_type=2`）として送信され、本文は `markdown.content` に入り Markdown として描画されます。ネイティブ `Markdown()` との併用では `@` タグを `markdown.content` の先頭にマージし、テンプレート Markdown には `@` を注入できません。リッチメディアセグメント（image/voice/video/file、`msg_type=7`）との併用では `@` は描画されないため、アダプターは `@` タグを除去し warning を出力します。`AtAll()`（`<qqbot-at-everyone />`）はテキストメッセージで描画可能（ボットがグループ管理者であること、1 グループにつき 1 日 1 回）で、メッセージタイプは切り替わりません。チャンネル（`<@user_id>`）と私聊（`<qqbot-at-user>`）の `mention` セグメントは引き続きテキストメッセージの `content` に書き込まれます。
 
 ### リッチメディア
 

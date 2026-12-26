@@ -8,9 +8,9 @@ QQBotAdapter is built on the QQ official bot (QQ OpenAPI) protocol. It integrate
 
 ## Document Info
 
-- Module version: 5.5.0
+- Module version: 5.5.1
 - Maintainer: ErisPulse
-- Last updated: 2026-12-21
+- Last updated: 2026-12-26
 
 ## Overview
 
@@ -156,7 +156,7 @@ qqbot = sdk.adapter.get("qqbot")
 # Send text
 await qqbot.Send.To("user", user_openid).Text("Hello World!")
 
-# Group @ message (automatically uses the <qqbot-at-user id="x" /> format)
+# Group @ message (@ members only render in markdown, so it is sent as msg_type=2 automatically)
 await qqbot.Send.To("group", group_openid).At("member_openid").Text("@you")
 await qqbot.Send.To("group", group_openid).AtAll().Text("Announcement")
 
@@ -173,6 +173,8 @@ await qqbot.Send.To("group", group_openid).Reply(msg_id).Text("Reply content")
 # Multi-account (Using/Account specifies account name or bot_id)
 await qqbot.Send.Using("account2").To("group", group_openid).Text("From the second bot")
 ```
+
+Group `@member` (`At()`, `mention` segments, `event.reply(..., at_sender=True)`): QQ renders `<qqbot-at-user id="member_openid" />` only in markdown messages, so a group text message containing a `mention` segment is sent automatically as a markdown message (`msg_type=2`): the body goes into `markdown.content` and is rendered as Markdown. Combined with native `Markdown()`, the `@` tag is merged at the start of `markdown.content`; template markdown cannot carry the `@` tag. Combined with a rich-media segment (image/voice/video/file, `msg_type=7`), the `@` is not rendered: the adapter removes the `@` tag and logs a warning. `AtAll()` (`<qqbot-at-everyone />`) renders in plain text messages (the bot must be a group admin, once per group per day) and does not switch the message type. `mention` segments in guild channels (`<@user_id>`) and private chats (`<qqbot-at-user>`) are still written into the text `content`.
 
 ### Rich media
 
