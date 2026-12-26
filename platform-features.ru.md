@@ -8,9 +8,9 @@ QQBotAdapter построен на протоколе официального �
 
 ## Информация о документе
 
-- Версия модуля: 5.5.0
+- Версия модуля: 5.5.1
 - Сопровождающий: ErisPulse
-- Обновлено: 2026-12-21
+- Обновлено: 2026-12-26
 
 ## Общие сведения
 
@@ -156,7 +156,7 @@ qqbot = sdk.adapter.get("qqbot")
 # Отправка текста
 await qqbot.Send.To("user", user_openid).Text("Hello World!")
 
-# Групповое @ сообщение (автоматически формат <qqbot-at-user id="x" />)
+# Групповое @ сообщение (@ отображается только в markdown, поэтому отправляется как msg_type=2)
 await qqbot.Send.To("group", group_openid).At("member_openid").Text("@вы")
 await qqbot.Send.To("group", group_openid).AtAll().Text("Объявление")
 
@@ -173,6 +173,8 @@ await qqbot.Send.To("group", group_openid).Reply(msg_id).Text("Текст отв
 # Несколько аккаунтов (Using/Account задаёт имя аккаунта или bot_id)
 await qqbot.Send.Using("account2").To("group", group_openid).Text("От второго бота")
 ```
+
+Групповое `@упоминание участника` (`At()`, сегменты `mention`, `event.reply(..., at_sender=True)`): QQ отображает `<qqbot-at-user id="member_openid" />` только в markdown-сообщениях, поэтому групповое текстовое сообщение с сегментом `mention` автоматически отправляется как markdown-сообщение (`msg_type=2`): текст попадает в `markdown.content` и отображается как Markdown. Вместе с нативным `Markdown()` тег `@` добавляется в начало `markdown.content`; в шаблонный Markdown тег `@` внедрить нельзя. Вместе с rich-media сегментом (image/voice/video/file, `msg_type=7`) `@` не отображается — адаптер удаляет тег `@` и выводит warning. `AtAll()` (`<qqbot-at-everyone />`) отображается и в текстовых сообщениях (бот должен быть администратором группы, не более 1 раза в сутки на группу) и не меняет тип сообщения. Сегменты `mention` в каналах гильдий (`<@user_id>`) и личных чатах (`<qqbot-at-user>`) по-прежнему записываются в текстовое поле `content`.
 
 ### Медиафайлы
 

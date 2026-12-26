@@ -110,7 +110,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "5.5.0"
+__version__ = "5.5.1"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -642,6 +642,9 @@ class QQBotAdapter(sdk.BaseAdapter):
             发送 OneBot12 消息段（QQ官方协议实现）
 
             支持段：text / mention(at) / mention_all / reply / face / image / voice / video / file / markdown / ark / embed / qqbot_card
+
+            群聊中含 mention(at) 段的文本消息以 markdown 类型发送（平台仅 markdown 消息渲染 @成员）；
+            与富媒体段（image/voice/video/file）同发时 @ 标签不生效，仅保留文字
             """
             if self._wakeup:
                 kwargs.setdefault("is_wakeup", True)
@@ -2106,6 +2109,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
         is_channel = target_type in ("channel", "dms")
 
         text_parts: List[str] = []
+        at_user_tags: List[str] = []
         media_ref: Any = None
         media_seg_type = ""
         file_name: Optional[str] = kwargs.get("file_name")
@@ -2129,7 +2133,12 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             elif seg_type in ("mention", "at"):
                 uid = str(data.get("user_id", ""))
                 if uid:
-                    text_parts.append(f"<@{uid}>" if is_channel else f'<qqbot-at-user id="{uid}" />')
+                    if is_channel:
+                        text_parts.append(f"<@{uid}>")
+                    else:
+                        tag = f'<qqbot-at-user id="{uid}" />'
+                        text_parts.append(tag)
+                        at_user_tags.append(tag)
             elif seg_type == "mention_all":
                 text_parts.append("@everyone" if is_channel else "<qqbot-at-everyone />")
             elif seg_type == "face":
@@ -2168,6 +2177,9 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
 
         content = "".join(text_parts).strip()
 
+        # 群聊 @成员仅 markdown 消息可渲染（id 为 member_openid）
+        at_prefix = "".join(at_user_tags) if target_type == "group" else ""
+
         if target_type == "user":
             endpoint = f"/v2/users/{target_id}/messages"
         elif target_type == "group":
@@ -2181,7 +2193,7 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
 
         # msg_type 判定
         msg_type = 0
-        if markdown_data is not None or keyboard is not None:
+        if markdown_data is not None or keyboard is not None or at_prefix:
             msg_type = 2
         if ark_data is not None:
             msg_type = 3
@@ -2200,6 +2212,11 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
             if card_error:
                 return self.make_error(retcode=10003, message=card_error)
             msg_type = 8
+
+        # 富媒体消息的 content 不解析 @ 标签
+        if at_prefix and msg_type == 7:
+            self.logger.warning("群聊 @成员仅 markdown 消息可渲染，富媒体消息中的 @ 标签已移除")
+            content = "".join(p for p in text_parts if p not in at_user_tags).strip()
 
         params: Dict[str, Any] = {"msg_type": msg_type}
 
@@ -2242,7 +2259,10 @@ button{padding:8px 18px;border-radius:10px;border:1px solid rgba(128,128,128,.4)
                     md["force_verify_image_resource"] = True
                 params["markdown"] = md
             else:
-                md_content = (markdown_data or {}).get("content", "") or content
+                own_md_content = (markdown_data or {}).get("content", "") or ""
+                md_content = own_md_content or content
+                if own_md_content and at_prefix:
+                    md_content = at_prefix + own_md_content
                 md = {"content": md_content or " "}
                 if (markdown_data or {}).get("force_verify_image_resource"):
                     md["force_verify_image_resource"] = True

@@ -7,6 +7,18 @@
 
 ---
 
+## [5.5.1] - 2026-12-26
+
+### 修复
+
+- 群聊 `@成员`（`At()` / `mention` 段 / `event.reply(..., at_sender=True)`）此前作为纯文本（`msg_type=0`）发送，`<qqbot-at-user>` 标签在 QQ 客户端原样显示且不提醒；QQ 官方仅在 markdown 消息中渲染群聊 `@成员`，现含 `mention` 段的群文本消息自动改发 markdown 消息（`msg_type=2`，正文写入 `markdown.content` 并按 Markdown 语法渲染）。
+- 群聊 `At()` 与原生 `Markdown()` 同用时 `@` 标签被丢弃，现并入 `markdown.content` 开头（模板 Markdown 无法注入 `@`）。
+
+### 变更
+
+- 群聊 `At()` 与富媒体段（image/voice/video/file，`msg_type=7`）同发时 `@` 标签无法渲染：此前原样写入 `content` 显示为文本，现移除标签并打印 warning。
+- platform-features 与各语言 README 同步群聊 `@成员` 的 markdown 发送说明（`AtAll()` 与频道/单聊的 `mention` 段行为不变）。
+
 ## [5.5.0] - 2026-12-21
 
 ### 新增

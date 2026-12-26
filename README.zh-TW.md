@@ -103,7 +103,7 @@ qqbot = sdk.adapter.get("qqbot")
 # 发送文本消息
 await qqbot.Send.To("user", user_openid).Text("Hello World!")
 
-# 发送带@的消息（群/私聊自动使用 qqbot-at-user 格式）
+# 发送带@的消息（群聊 @成员 以 markdown 消息发送：平台仅 markdown 消息渲染 @）
 await qqbot.Send.To("group", group_openid).At("member_openid").Text("@你")
 await qqbot.Send.To("group", group_openid).AtAll().Text("公告通知")
 

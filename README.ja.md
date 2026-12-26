@@ -103,7 +103,7 @@ qqbot = sdk.adapter.get("qqbot")
 # テキストメッセージ送信
 await qqbot.Send.To("user", user_openid).Text("Hello World!")
 
-# @付きメッセージ送信（グループ/プライベートは自動で qqbot-at-user 形式を使用）
+# @付きメッセージ送信（グループの @メンバーは markdown メッセージとして送信。QQ は markdown メッセージでのみ @ を描画）
 await qqbot.Send.To("group", group_openid).At("member_openid").Text("@あなた")
 await qqbot.Send.To("group", group_openid).AtAll().Text("公告通知")
 

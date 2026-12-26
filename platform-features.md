@@ -8,9 +8,9 @@ QQBotAdapter 是基于QQ官方机器人（QQ OpenAPI）协议构建的适配器�
 
 ## 文档信息
 
-- 对应模块版本: 5.5.0
+- 对应模块版本: 5.5.1
 - 维护者: ErisPulse
-- 最后更新: 2026-12-21
+- 最后更新: 2026-12-26
 
 ## 基本信息
 
@@ -184,7 +184,7 @@ qqbot = sdk.adapter.get("qqbot")
 # 发送文本
 await qqbot.Send.To("user", user_openid).Text("Hello World!")
 
-# 群聊@消息（自动使用 <qqbot-at-user id="x" /> 格式）
+# 群聊@成员（平台仅 markdown 消息渲染 @，自动以 msg_type=2 发送）
 await qqbot.Send.To("group", group_openid).At("member_openid").Text("@你")
 await qqbot.Send.To("group", group_openid).AtAll().Text("公告")
 
@@ -201,6 +201,8 @@ await qqbot.Send.To("group", group_openid).Reply(msg_id).Text("回复内容")
 # 多账户（Using/Account 指定账户名或 bot_id）
 await qqbot.Send.Using("account2").To("group", group_openid).Text("来自第二个机器人")
 ```
+
+群聊 `@成员`（`At()`、`mention` 段、`event.reply(..., at_sender=True)`）：QQ 官方仅在 markdown 消息中渲染 `<qqbot-at-user id="member_openid" />`，含 `mention` 段的群文本消息因此自动作为 markdown 消息（`msg_type=2`）发送，正文写入 `markdown.content` 并按 Markdown 语法渲染；与原生 `Markdown()` 同用时 `@` 标签并入 `markdown.content` 开头，模板 Markdown 无法注入 `@`。与富媒体段（image/voice/video/file）同发时 `msg_type=7` 不渲染 `@`，适配器移除 `@` 标签并打印 warning。`AtAll()`（`<qqbot-at-everyone />`）在文本消息中即可渲染，需机器人为群管理员且每群每天 1 次，不触发类型切换。频道（`<@user_id>`）与单聊（`<qqbot-at-user>`）的 `mention` 段仍写入文本消息的 `content`。
 
 ### 富媒体
 

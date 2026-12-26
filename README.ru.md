@@ -103,7 +103,7 @@ qqbot = sdk.adapter.get("qqbot")
 # Отправка текстового сообщения
 await qqbot.Send.To("user", user_openid).Text("Hello World!")
 
-# Отправка сообщения с @ (группа/личные автоматически используют формат qqbot-at-user)
+# Отправка сообщения с @ (@ участника в группе отправляется как markdown-сообщение: QQ отображает @ только в markdown)
 await qqbot.Send.To("group", group_openid).At("member_openid").Text("@вы")
 await qqbot.Send.To("group", group_openid).AtAll().Text("Объявление")
 
